@@ -17,11 +17,11 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://git@github.com/woodger/fwa.git"
+    "url": "git+https://github.com/Woodger-Inc/fwa.git"
   },
   "homepage": "https://woodger.org/fwa",
   "bugs": {
-    "url": "https://github.com/woodger/fwa/issues"
+    "url": "https://github.com/Woodger-Inc/fwa/issues"
   },
   "type": "commonjs",
   "main": "dist/index.js",

@@ -58,10 +58,10 @@ Use `fwa` when a project needs a runner that:
 
 ## Documentation
 
-- [CLI usage](https://github.com/woodger/fwa/blob/main/docs/usage.md)
-- [TypeScript config](https://github.com/woodger/fwa/blob/main/docs/typescript-config.md)
-- [Stale compiled tests](https://github.com/woodger/fwa/blob/main/docs/stale-compiled-tests.md)
-- [Public API](https://github.com/woodger/fwa/blob/main/docs/api.md)
+- [CLI usage](https://github.com/Woodger-Inc/fwa/blob/main/docs/usage.md)
+- [TypeScript config](https://github.com/Woodger-Inc/fwa/blob/main/docs/typescript-config.md)
+- [Stale compiled tests](https://github.com/Woodger-Inc/fwa/blob/main/docs/stale-compiled-tests.md)
+- [Public API](https://github.com/Woodger-Inc/fwa/blob/main/docs/api.md)
 
 ## License
 
