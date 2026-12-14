@@ -1,5 +1,36 @@
 # Changelog
 
+## 2.2.0
+
+- Added `--strict` to detect missing compiled tests using the selected
+  TypeScript config's `files`, `include`, and `exclude` settings.
+- Added `--filter` and `--exclude` to limit validation, pruning, and execution
+  to selected test paths.
+- Added `--list`, `--dry-run`, and the `previewSuite()` API to inspect tests
+  and planned deletions without running tests or changing files.
+- Added `--concurrency` and `--reporter` with matching API options. Automatic
+  concurrency and the `spec` reporter remain the defaults. Other report
+  formats include JSON, TAP, and JUnit XML.
+- Recognized `.tsx` sources and JavaScript inputs enabled by `allowJs` or
+  `checkJs` during freshness checks.
+- Updated repository links to `Woodger-Inc/fwa` and removed the explicit
+  npm `bugs` URL.
+
+### Upgrade notes
+
+- Discovery now includes `.test.mjs`, `.spec.mjs`, `.test.cjs`, and `.spec.cjs`
+  by default. Run `fwa --prune --dry-run` to review newly eligible files
+  before pruning.
+- Pruning now rejects an `outDir` that equals or contains `rootDir`. Missing
+  outputs detected by `--strict` block all deletions.
+- Use the default `process` isolation for cancellation or repeated runs.
+  With `isolation: 'none'`, supplying an `AbortSignal` or starting a second
+  run in the same process now raises an error.
+- Process isolation now rejects inline invocations such as `node -e` and
+  Node.js arguments that bypass test execution, including `--check` and
+  `--version`. Run the API from a script and prefer `--flag=value` for
+  Node.js options with values.
+
 ## 2.1.6
 
 - Restored npm package exclusions for source maps and `*.spec.*` test artifacts.

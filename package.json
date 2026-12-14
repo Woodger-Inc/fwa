@@ -1,6 +1,6 @@
 {
   "name": "fwa",
-  "version": "2.1.6",
+  "version": "2.2.0",
   "description": "Compiled TypeScript test runner for Node.js",
   "keywords": [
     "test",
@@ -20,9 +20,6 @@
     "url": "git+https://github.com/Woodger-Inc/fwa.git"
   },
   "homepage": "https://woodger.org/fwa",
-  "bugs": {
-    "url": "https://github.com/Woodger-Inc/fwa/issues"
-  },
   "type": "commonjs",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
