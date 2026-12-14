@@ -1,4 +1,5 @@
 import { strict as assert } from 'node:assert';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -6,6 +7,7 @@ import process from 'node:process';
 import { describe, test } from 'node:test';
 
 import type { SuitePlan } from '../application/run-suite';
+import { supportsNodeTestIsolation } from '../infrastructure/node-runtime';
 import * as nodeTestAdapter from '../infrastructure/node-test';
 import {
   prepareSuite,
@@ -350,6 +352,55 @@ describe('prepareSuite', () => {
 });
 
 describe('runPreparedSuite', () => {
+  test('guards cancellation and repeated runs in the native in-process harness', {
+    skip: !supportsNodeTestIsolation()
+  }, (t) => {
+    const projectDir = fs.mkdtempSync(path.join(os.tmpdir(), 'test-runner-'));
+    const env = { ...process.env };
+    delete env['NODE_TEST_CONTEXT'];
+
+    t.after(() => fs.rmSync(projectDir, { recursive: true, force: true }));
+    fs.mkdirSync(path.join(projectDir, 'dist'));
+    fs.writeFileSync(path.join(projectDir, 'tsconfig.json'), '{"compilerOptions":{"outDir":"dist"}}');
+    fs.writeFileSync(path.join(projectDir, 'sample.test.ts'), '');
+    fs.writeFileSync(path.join(projectDir, 'dist', 'sample.test.js'),
+      "require('node:test').test('sample', () => {});");
+
+    // A separate process provides a fresh node:test harness and lets the
+    // event loop drain naturally while awaiting the in-process summary.
+    fs.writeFileSync(path.join(projectDir, 'runner.mjs'), `
+      import { strict as assert } from 'node:assert';
+      import fs from 'node:fs';
+      import { createRequire } from 'node:module';
+      const fwa = createRequire(import.meta.url)(process.argv[2]);
+      const projectDir = process.cwd();
+      const plan = fwa.prepareSuite({ projectDir });
+      const isolation = 'none';
+      const signal = new AbortController().signal;
+      fs.writeFileSync('dist/orphan.test.js', '');
+      await assert.rejects(fwa.runSuiteAsync({ projectDir, isolation, signal, prune: true }), /AbortSignal/);
+      assert.ok(fs.existsSync('dist/orphan.test.js'));
+      await assert.rejects(fwa.runPreparedSuite(plan, { isolation, signal }), /AbortSignal/);
+
+      const first = fwa.runPreparedSuite(plan, { isolation });
+      await assert.rejects(fwa.runPreparedSuite(plan, { isolation }), /only one run/);
+      const result = await first;
+      assert.equal(result.status, 'passed');
+      assert.equal(result.counts.passed, 1);
+      await assert.rejects(fwa.runPreparedSuite(plan, { isolation }), /only one run/);
+      assert.throws(() => fwa.runSuite({ projectDir, isolation, prune: true }), /only one run/);
+      assert.ok(fs.existsSync('dist/orphan.test.js'));
+      console.log('completed');
+    `);
+
+    const child = spawnSync(process.execPath, ['runner.mjs', path.resolve(__dirname, '../..')], {
+      cwd: projectDir, env, encoding: 'utf8', timeout: 10000
+    });
+    assert.ifError(child.error);
+    assert.equal(child.status, 0, child.stderr);
+    assert.match(child.stdout, /completed/);
+  });
+
   test('returns an empty result without accessing project files', async () => {
     const plan: SuitePlan = {
       projectDir: '/project',

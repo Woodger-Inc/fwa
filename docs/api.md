@@ -82,7 +82,9 @@ to complete but does not end the stream.
 `output` accepts any writable destination matching the exported `SuiteOutput`
 type. Standard Node.js writable streams such as `process.stdout` are compatible.
 
-Cancel an in-progress run with an `AbortSignal`:
+Cancel an in-progress run with an `AbortSignal` using the default process
+isolation. With `isolation: 'none'`, supplying a signal rejects the promise
+before test execution because the native runner can ignore cancellation.
 
 ```ts
 const controller = new AbortController();
@@ -215,6 +217,12 @@ runSuite({
 ```
 
 The `isolation` option requires Node.js `>=22.8.0` when explicitly configured.
+
+Use `none` for a single run in a short-lived process. Node.js can wait for
+other active handles before completing the test stream. The native harness
+and loaded test modules persist, so a second or concurrent in-process run
+throws in `runSuite` or rejects in the asynchronous API. Use `process` for
+repeated runs, long-lived callers, or cancellation.
 
 Pass Node.js flags to isolated test child processes:
 

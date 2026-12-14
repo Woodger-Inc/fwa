@@ -97,6 +97,7 @@ export type SuiteRunnerOptions = {
    * Native Node.js test runner isolation mode.
    *
    * Requires Node.js >= 22.8.0 when explicitly configured.
+   * In-process execution supports one run without cancellation.
    */
   isolation?: TestIsolation;
 
@@ -122,10 +123,12 @@ export type SuitePreparationOptions = Omit<
  * Options that affect native test execution but not suite preparation.
  */
 export type SuiteExecutionOptions = {
+  /** Use process isolation for repeated runs and cancellation. */
   isolation?: TestIsolation;
   nodeArgs?: readonly string[];
   output?: SuiteOutput;
   onEvent?: (event: SuiteEvent) => void;
+  /** Requires process isolation. */
   signal?: AbortSignal;
 };
 

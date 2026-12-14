@@ -14,6 +14,7 @@ import {
   type SuiteRunnerOptions
 } from '../application/run-suite';
 import {
+  assertInProcessRunAvailable,
   runNodeTestFiles,
   runNodeTestFilesAsync
 } from '../infrastructure/node-test';
@@ -177,6 +178,7 @@ export async function runSuiteAsync(
   options: AsyncSuiteRunnerOptions
 ): Promise<SuiteRunResult> {
   assertExplicitNodeTestOptionsSupported(options);
+  assertInProcessRunAvailable(options.isolation, options.signal);
 
   const plan = prepareSuite(options);
 
@@ -192,6 +194,7 @@ export async function runSuiteAsync(
  */
 export function runSuite(options: SuiteRunnerOptions): void {
   assertExplicitNodeTestOptionsSupported(options);
+  assertInProcessRunAvailable(options.isolation);
 
   runSuiteUseCase(
     resolveSuiteOptions(options),

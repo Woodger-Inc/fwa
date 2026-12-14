@@ -67,6 +67,43 @@ const cancelledFailureTypes = new Set([
   'testTimeoutFailure'
 ]);
 
+// The native in-process harness and imported test modules survive a run.
+// A second stream may never end, even after the first one has completed.
+let inProcessRunStarted = false;
+
+export function assertInProcessRunAvailable(
+  isolation: TestIsolation | undefined,
+  signal?: AbortSignal
+): void {
+  if (isolation !== 'none') {
+    return;
+  }
+
+  if (signal !== undefined) {
+    throw new Error('AbortSignal requires isolation "process".');
+  }
+
+  if (inProcessRunStarted) {
+    throw new Error('Isolation "none" supports only one run. Use isolation "process" for repeated runs.');
+  }
+}
+
+function startTestRun(
+  testFiles: string[],
+  isolation: TestIsolation,
+  nodeArgs: readonly string[],
+  signal?: AbortSignal
+): ReturnType<typeof run> {
+  assertInProcessRunAvailable(isolation, signal);
+  const stream = run(createRunOptions(testFiles, isolation, nodeArgs, signal));
+
+  if (isolation === 'none') {
+    inProcessRunStarted = true;
+  }
+
+  return stream;
+}
+
 function createRunOptions(
   testFiles: string[],
   isolation: TestIsolation,
@@ -234,7 +271,7 @@ export function runNodeTestFiles(
   nodeArgs: readonly string[],
   dependencies: RunNodeTestFilesDependencies
 ): void {
-  const testStream = run(createRunOptions(testFiles, isolation, nodeArgs));
+  const testStream = startTestRun(testFiles, isolation, nodeArgs);
 
   testStream.on('test:fail', (data) => {
     const event = data as unknown as NativeTestResultEvent;
@@ -273,14 +310,13 @@ export async function runNodeTestFilesAsync(
   nodeArgs: readonly string[],
   options: RunNodeTestFilesAsyncOptions = {}
 ): Promise<NodeTestExecutionResult> {
-  const runOptions = createRunOptions(
+  const startedAt = performance.now();
+  const testStream = startTestRun(
     testFiles,
     isolation,
     nodeArgs,
     options.signal
   );
-  const startedAt = performance.now();
-  const testStream = run(runOptions);
   let rejectExecution: ((error: unknown) => void) | undefined;
   const resultPromise = new Promise<NodeTestExecutionResult>((resolve, reject) => {
     const fallbackCounts = createEmptyCounts();
