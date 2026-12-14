@@ -144,7 +144,7 @@ function findSourceTest(
   const stem = relative.slice(0, -mapping.compiled.length);
 
   for (const extension of mapping.sources) {
-    if (!options.allowJs && (extension.endsWith('.js') || extension.endsWith('.jsx'))) {
+    if (!options.allowJs && (extension === mapping.compiled || extension.endsWith('.jsx'))) {
       continue;
     }
 

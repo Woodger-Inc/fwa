@@ -1,12 +1,14 @@
 /**
  * Compiled JavaScript test file extensions supported by the runner.
  */
-export type CompiledTestExtension = '.test.js' | '.spec.js';
+export type CompiledTestExtension = `.${'test' | 'spec'}.${'js' | 'mjs' | 'cjs'}`;
 
 /**
  * Source test file extensions supported by the runner.
  */
-export type SourceTestExtension = `.${'test' | 'spec'}.${'ts' | 'tsx' | 'js' | 'jsx'}`;
+export type SourceTestExtension =
+  | CompiledTestExtension
+  | `.${'test' | 'spec'}.${'ts' | 'tsx' | 'jsx' | 'mts' | 'cts'}`;
 
 /**
  * Any test file extension known by the runner.

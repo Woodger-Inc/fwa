@@ -67,7 +67,9 @@ describe('runSuiteUseCase', () => {
       },
       collectTestFiles: (dir, extensions) => {
         assert.strictEqual(dir, '/project/dist');
-        assert.deepStrictEqual(extensions, ['.test.js', '.spec.js']);
+        assert.deepStrictEqual(extensions, [
+          '.test.js', '.spec.js', '.test.mjs', '.spec.mjs', '.test.cjs', '.spec.cjs'
+        ]);
 
         return [
           '/project/dist/a.test.js'

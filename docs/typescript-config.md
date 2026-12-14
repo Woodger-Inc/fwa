@@ -67,17 +67,16 @@ src/feature/example.spec.ts
 dist/feature/example.spec.js
 ```
 
-Both `.test` and `.spec` files are supported:
+Both `.test` and `.spec` use the following mappings. The first matching
+source determines freshness.
 
-```text
-source:   *.test.ts, *.spec.ts, *.test.tsx, *.spec.tsx
-compiled: *.test.js, *.spec.js
-```
+| Compiled file | TypeScript inputs | Additional inputs with `allowJs` |
+| --- | --- | --- |
+| `*.test.js` | `.test.ts`, `.test.tsx` | `.test.js`, `.test.jsx` |
+| `*.test.mjs` | `.test.mts` | `.test.mjs` |
+| `*.test.cjs` | `.test.cts` | `.test.cjs` |
 
-For each compiled test, `fwa` looks for a matching `.ts` file, then `.tsx`.
-When `allowJs` is enabled, it also checks `.js` and `.jsx`, in that order.
-If `allowJs` is omitted, `checkJs` supplies its default. The first match
-determines freshness. Only tests emitted as `.js` are discovered.
+If `allowJs` is omitted, `checkJs` supplies its default.
 
 ## Source Of Truth
 

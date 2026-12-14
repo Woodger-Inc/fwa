@@ -50,7 +50,7 @@ already exist in `outDir`.
 Use `fwa` when a project needs a runner that:
 
 - reads `rootDir` and `outDir` from TypeScript config;
-- recursively finds compiled `*.test.js` and `*.spec.js` files;
+- recursively finds compiled `.test` and `.spec` files in `.js`, `.mjs`, and `.cjs` formats;
 - blocks compiled tests whose source files no longer exist;
 - prunes those files only when `--prune` is used;
 - fails when source tests are newer than compiled tests;
