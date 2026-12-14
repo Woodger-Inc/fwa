@@ -181,24 +181,32 @@ function isFileNotFoundError(error: unknown): boolean {
   );
 }
 
-function assertPruneDirectoryInsideProject(
-  distDir: string,
-  projectDir: string
-): void {
+function isInside(parent: string, directory: string): boolean {
+  const relative = path.relative(parent, directory);
+
+  return relative !== ''
+    && relative !== '..'
+    && !relative.startsWith(`..${path.sep}`)
+    && !path.isAbsolute(relative);
+}
+
+function assertPruneDirectory({ distDir, sourceDir, projectDir }: CompiledTestCheckOptions): void {
   const realDistDir = fs.realpathSync(distDir);
   const realProjectDir = fs.realpathSync(projectDir);
-  const relativeDistDir = path.relative(realProjectDir, realDistDir);
-  const isInsideProject = (
-    relativeDistDir !== ''
-    && relativeDistDir !== '..'
-    && !relativeDistDir.startsWith(`..${path.sep}`)
-    && !path.isAbsolute(relativeDistDir)
-  );
 
-  if (!isInsideProject) {
+  if (!isInside(realProjectDir, realDistDir)) {
     throw new Error(
       '--prune requires distDir to be a dedicated directory inside projectDir: '
       + `${toProjectPath(distDir, projectDir) || '.'}`
+    );
+  }
+
+  const realSourceDir = fs.realpathSync(sourceDir);
+
+  if (realDistDir === realSourceDir || isInside(realDistDir, realSourceDir)) {
+    throw new Error(
+      '--prune cannot use an outDir that equals or contains rootDir: '
+      + toProjectPath(distDir, projectDir)
     );
   }
 }
@@ -248,7 +256,7 @@ export function checkCompiledTests(
   options: CompiledTestCheckOptions
 ): string[] {
   if (options.prune) {
-    assertPruneDirectoryInsideProject(options.distDir, options.projectDir);
+    assertPruneDirectory(options);
   }
 
   const runnableFiles: string[] = [];

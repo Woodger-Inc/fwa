@@ -123,6 +123,42 @@ describe('test-files', () => {
   });
 
   describe('checkCompiledTests', () => {
+    test('protects source files when outDir equals or contains rootDir, including aliases', (t) => {
+      const projectDir = fs.mkdtempSync(path.join(os.tmpdir(), 'test-runner-'));
+      const sourceDir = path.join(projectDir, 'code', 'src');
+      const alias = path.join(projectDir, 'alias');
+      const file = path.join(sourceDir, 'manual.test.js');
+
+      t.after(() => fs.rmSync(projectDir, { recursive: true, force: true }));
+      fs.mkdirSync(sourceDir, { recursive: true });
+      fs.symlinkSync(sourceDir, alias, process.platform === 'win32' ? 'junction' : 'dir');
+      fs.writeFileSync(file, 'original');
+
+      for (const distDir of [sourceDir, path.dirname(sourceDir), alias]) {
+        assert.throws(
+          () => checkCompiledTests(collectTestFiles(distDir, '.test.js'), {
+            projectDir, sourceDir, distDir, prune: true
+          }),
+          /outDir that equals or contains rootDir/
+        );
+        assert.equal(fs.readFileSync(file, 'utf8'), 'original');
+      }
+    });
+
+    test('allows a dedicated output directory under the project source root', (t) => {
+      const projectDir = fs.mkdtempSync(path.join(os.tmpdir(), 'test-runner-'));
+      const distDir = path.join(projectDir, 'dist');
+      const file = path.join(distDir, 'old.test.js');
+
+      t.after(() => fs.rmSync(projectDir, { recursive: true, force: true }));
+      fs.mkdirSync(distDir);
+      fs.writeFileSync(file, '');
+      checkCompiledTests([file], {
+        projectDir, sourceDir: projectDir, distDir, prune: true, log: () => undefined
+      });
+      assert.equal(fs.existsSync(file), false);
+    });
+
     test('keeps compiled test when matching source test exists and is not newer', (t) => {
       const projectDir = fs.mkdtempSync(path.join(os.tmpdir(), 'test-runner-'));
       const distDir = path.join(projectDir, 'dist');

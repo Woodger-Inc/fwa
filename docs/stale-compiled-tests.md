@@ -47,7 +47,8 @@ execution returns `status: 'empty'` and `exitCode: 1` without changing
 
 For safety, pruning requires `outDir` to be a dedicated directory inside the
 selected project root. It is rejected when `outDir` is the project root,
-resolves outside it, or is a symlink to an external directory.
+resolves outside it, or equals or contains `rootDir`. These checks follow
+symlinks. A dedicated output directory under `rootDir` is allowed.
 
 The full test list is validated before deletion. If another compiled test is
 outdated, pruning does not remove any files and the run fails with the rebuild
