@@ -233,6 +233,12 @@ runSuite({
 A non-empty `nodeArgs` array requires Node.js `>=22.10.0` and cannot be used with
 `isolation: 'none'`. An empty array behaves like an omitted option.
 
+Use [runtime flags](usage.md#common-commands) that leave the test entrypoint intact.
+Pass option values as `--flag=value`. Modes such as
+`--check`, `--version`, `--eval`, and `--print` are rejected. With process
+isolation, invoke the API from a script file. Node.js can otherwise pass
+the inline code from `node -e` or `node -p` to each test process.
+
 ## Errors And Exit Code
 
 The compatibility `runSuite` API throws synchronous configuration and

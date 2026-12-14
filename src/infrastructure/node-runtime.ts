@@ -31,6 +31,51 @@ const nodeTestExecArgvVersion: NodeVersion = {
   patch: 0
 };
 
+// These modes can exit successfully without executing the selected test file.
+const alternateEntryPoints = new Set([
+  '-c', '--check', '-e', '--eval', '-p', '--print', '-pe', '-ep',
+  '-h', '--help', '-v', '--version', '-i', '--interactive',
+  '--completion-bash', '--v8-options', '--prof-process', '--run', '--test'
+]);
+
+// A bare argument becomes the child entrypoint unless a flag consumes it.
+const flagsWithSeparateValues = new Set([
+  '-r', '--require', '--import', '--loader', '--experimental-loader',
+  '-C', '--conditions', '--env-file', '--env-file-if-exists',
+  '--test-name-pattern', '--test-skip-pattern', '--test-timeout',
+  '--max-old-space-size', '--stack-trace-limit', '--unhandled-rejections'
+]);
+
+function assertTestEntryPoint(nodeArgs: readonly string[]): void {
+  // node:test appends execArgv to the parent's flags, so setting it cannot
+  // override an inline script inherited from the caller.
+  if (process.execArgv.some((arg) => /^(?:-e|-p|-pe|-ep|--eval|--print)(?:=|$)/.test(arg))) {
+    throw new Error('Process isolation cannot inherit inline Node.js code. Run fwa from a script file.');
+  }
+
+  const args = nodeArgs.values();
+
+  for (const arg of args) {
+    if (!arg.startsWith('-')) {
+      throw new Error('Unexpected positional Node argument. Pass flag values as --flag=value.');
+    }
+
+    const flag = arg.replace(/=.*/, '').replaceAll('_', '-');
+
+    if (alternateEntryPoints.has(flag) || arg === '-' || arg === '--') {
+      throw new Error(`Node argument ${flag} can prevent execution of the selected test files.`);
+    }
+
+    if (!arg.includes('=') && flagsWithSeparateValues.has(flag)) {
+      const value = args.next().value;
+
+      if (!value || value.startsWith('-')) {
+        throw new Error(`Node argument ${flag} requires a value.`);
+      }
+    }
+  }
+}
+
 function parseNodeVersion(version: string): NodeVersion {
   const [, major, minor, patch] = /^v?(\d+)\.(\d+)\.(\d+)/.exec(version) ?? [];
 
@@ -117,5 +162,9 @@ export function assertExplicitNodeTestOptionsSupported(
 
   if (options.nodeArgs !== undefined && options.nodeArgs.length > 0) {
     assertNodeTestExecArgvSupported(nodeVersion);
+  }
+
+  if (options.isolation !== 'none') {
+    assertTestEntryPoint(options.nodeArgs ?? []);
   }
 }

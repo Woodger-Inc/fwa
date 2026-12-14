@@ -6,7 +6,31 @@ import path from 'node:path';
 import process from 'node:process';
 import { describe, test } from 'node:test';
 
+import { supportsNodeTestExecArgv } from './infrastructure/node-runtime';
+
 describe('fwa CLI entrypoint', () => {
+  test('rejects execution modes that bypass tests before pruning', {
+    skip: !supportsNodeTestExecArgv()
+  }, (t) => {
+    const projectDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fwa-bin-'));
+    const orphan = path.join(projectDir, 'dist', 'orphan.test.js');
+
+    t.after(() => fs.rmSync(projectDir, { recursive: true, force: true }));
+    fs.mkdirSync(path.dirname(orphan));
+    fs.writeFileSync(orphan, '');
+    fs.writeFileSync(path.join(projectDir, 'tsconfig.json'), '{"compilerOptions":{"outDir":"dist"}}');
+
+    for (const arg of ['--version', '--check']) {
+      const result = spawnSync(process.execPath, [
+        path.join(__dirname, 'bin.js'), projectDir, '--prune', '--node-args', arg
+      ], { encoding: 'utf8' });
+
+      assert.equal(result.status, 1);
+      assert.match(result.stderr, /can prevent execution/);
+      assert.ok(fs.existsSync(orphan));
+    }
+  });
+
   test('prints the package version from the executable process', () => {
     const packageJson = JSON.parse(
       fs.readFileSync(path.resolve(__dirname, '..', 'package.json'), 'utf8')

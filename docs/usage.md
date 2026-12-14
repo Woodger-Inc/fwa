@@ -84,7 +84,11 @@ fwa ./packages/example --node-args --no-warnings
 ```
 
 `--node-args` must be the last `fwa` option because all following arguments are
-passed to Node.js test processes.
+passed to Node.js test processes. Modes that replace test execution, such as
+`--check`, `--version`, `--help`, `--eval`, and `--print`, are rejected before
+pruning or running tests. Use `--flag=value` for options with values. Common
+flags such as `--require`, `--import`, and `--conditions` also accept a separate
+value. Positional script arguments are rejected.
 
 ## Options
 
