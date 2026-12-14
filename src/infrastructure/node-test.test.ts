@@ -3,7 +3,7 @@ import { PassThrough, Writable } from 'node:stream';
 import nodeTest, {
   describe,
   test,
-  type TestsStream
+  type RunOptions
 } from 'node:test';
 
 import type { SuiteEvent } from '../application/run-suite';
@@ -23,7 +23,7 @@ describe('runNodeTestFiles', () => {
     t.mock.method(
       nodeTest,
       'run',
-      () => testStream as unknown as TestsStream
+      () => testStream
     );
 
     runNodeTestFiles(
@@ -56,6 +56,27 @@ describe('runNodeTestFiles', () => {
     assert.deepStrictEqual(exitCodes, [1]);
   });
 
+  test('reports a malformed failure event and sets the exit code', (t) => {
+    const stream = new PassThrough({ objectMode: true });
+    const errors: unknown[] = [];
+    const exitCodes: number[] = [];
+
+    t.mock.method(nodeTest, 'run', () => stream);
+    t.mock.method(stream, 'compose', () => stream);
+
+    runNodeTestFiles(['/project/dist/example.test.js'], 'process', [], {
+      output: new PassThrough({ objectMode: true }),
+      reportError: (error) => errors.push(error),
+      setExitCode: (code) => exitCodes.push(code)
+    });
+
+    stream.emit('test:fail', { nesting: 0, skip: {} });
+    stream.end();
+
+    assert.deepEqual(exitCodes, [1]);
+    assert.deepEqual(errors, [new TypeError('Invalid test:fail event.')]);
+  });
+
   test('reports native test stream errors and sets exit code', (t) => {
     const testStream = new PassThrough({ objectMode: true });
     const reporterStream = new PassThrough();
@@ -68,7 +89,7 @@ describe('runNodeTestFiles', () => {
     t.mock.method(
       nodeTest,
       'run',
-      () => testStream as unknown as TestsStream
+      () => testStream
     );
 
     runNodeTestFiles(
@@ -104,7 +125,7 @@ describe('runNodeTestFiles', () => {
     t.mock.method(
       nodeTest,
       'run',
-      () => testStream as unknown as TestsStream
+      () => testStream
     );
 
     runNodeTestFiles(
@@ -130,6 +151,63 @@ describe('runNodeTestFiles', () => {
 });
 
 describe('runNodeTestFilesAsync', () => {
+  test('forwards explicit and automatic concurrency to the native runner', async (t) => {
+    const values: RunOptions['concurrency'][] = [];
+    t.mock.method(nodeTest, 'run', (options: RunOptions) => {
+      values.push(options.concurrency);
+      const stream = new PassThrough({ objectMode: true });
+      stream.end();
+
+      return stream;
+    });
+
+    const files = ['/project/dist/a.test.js', '/project/dist/b.test.js'];
+
+    await runNodeTestFilesAsync(files, 'process', []);
+    await runNodeTestFilesAsync(files, 'process', [], { concurrency: 1 });
+    await runNodeTestFilesAsync(files, 'process', [], { concurrency: 4 });
+
+    assert.deepEqual(values, [true, 1, 4]);
+  });
+
+  for (const [event, data] of [
+    ['test:summary', { success: true, duration_ms: 1 }],
+    ['test:summary', { success: true, duration_ms: 1, counts: { passed: '1' } }],
+    ['test:fail', { nesting: 0, details: { error: { failureType: 1 } } }],
+    ['test:pass', { nesting: '0' }],
+    ['test:pass', null]
+  ] as const) {
+    test(`rejects malformed ${event} data ${JSON.stringify(data)}`, async (t) => {
+      const stream = new PassThrough({ objectMode: true });
+
+      t.mock.method(nodeTest, 'run', () => stream);
+
+      const result = runNodeTestFilesAsync(['/project/dist/example.test.js'], 'process', []);
+
+      stream.emit(event, data);
+      stream.end();
+
+      await assert.rejects(result, new RegExp(event));
+    });
+  }
+
+  test('derives missing failure counts from a native summary', async (t) => {
+    const stream = new PassThrough({ objectMode: true });
+
+    t.mock.method(nodeTest, 'run', () => stream);
+
+    const result = runNodeTestFilesAsync(['/project/dist/example.test.js'], 'process', []);
+
+    stream.emit('test:summary', {
+      counts: { cancelled: 0, passed: 1, skipped: 1, suites: 0, tests: 3, todo: 0 },
+      duration_ms: 5,
+      success: false
+    });
+    stream.end();
+
+    assert.equal((await result).counts.failed, 1);
+  });
+
   test('returns the native summary', async (t) => {
     const testStream = new PassThrough({ objectMode: true });
     const reporterStream = new PassThrough();
@@ -137,12 +215,13 @@ describe('runNodeTestFilesAsync', () => {
 
     t.mock.method(testStream, 'compose', () => {
       testStream.resume();
+
       return reporterStream;
     });
     t.mock.method(
       nodeTest,
       'run',
-      () => testStream as unknown as TestsStream
+      () => testStream
     );
 
     const resultPromise = runNodeTestFilesAsync(
@@ -161,7 +240,7 @@ describe('runNodeTestFilesAsync', () => {
       name: 'example',
       nesting: 0,
       testNumber: 1
-    } as never);
+    });
     testStream.emit('test:summary', {
       counts: {
         cancelled: 0,
@@ -176,7 +255,7 @@ describe('runNodeTestFilesAsync', () => {
       duration_ms: 12,
       file: undefined,
       success: true
-    } as never);
+    });
     testStream.end();
     reporterStream.end();
 
@@ -222,7 +301,7 @@ describe('runNodeTestFilesAsync', () => {
     t.mock.method(
       nodeTest,
       'run',
-      () => testStream as unknown as TestsStream
+      () => testStream
     );
 
     const resultPromise = runNodeTestFilesAsync(
@@ -236,10 +315,10 @@ describe('runNodeTestFilesAsync', () => {
       }
     );
 
-    testStream.emit('test:pass', pass as never);
-    testStream.emit('test:stdout', stdout as never);
-    testStream.emit('test:stderr', stderr as never);
-    testStream.emit('test:summary', summary as never);
+    testStream.emit('test:pass', pass);
+    testStream.emit('test:stdout', stdout);
+    testStream.emit('test:stderr', stderr);
+    testStream.emit('test:summary', summary);
     testStream.end();
 
     await resultPromise;
@@ -258,12 +337,13 @@ describe('runNodeTestFilesAsync', () => {
 
     t.mock.method(testStream, 'compose', () => {
       testStream.resume();
+
       return reporterStream;
     });
     t.mock.method(
       nodeTest,
       'run',
-      () => testStream as unknown as TestsStream
+      () => testStream
     );
 
     const resultPromise = runNodeTestFilesAsync(
@@ -283,7 +363,7 @@ describe('runNodeTestFilesAsync', () => {
       name: 'example',
       nesting: 0,
       testNumber: 1
-    } as never);
+    });
     testStream.emit('test:summary', {
       counts: {
         cancelled: 0,
@@ -298,7 +378,7 @@ describe('runNodeTestFilesAsync', () => {
       duration_ms: 8,
       file: undefined,
       success: false
-    } as never);
+    });
     testStream.end();
     reporterStream.end();
 
@@ -315,7 +395,7 @@ describe('runNodeTestFilesAsync', () => {
     t.mock.method(
       nodeTest,
       'run',
-      () => testStream as unknown as TestsStream
+      () => testStream
     );
 
     const resultPromise = runNodeTestFilesAsync(
@@ -340,7 +420,7 @@ describe('runNodeTestFilesAsync', () => {
       nesting: 0,
       testNumber: 1,
       todo: true
-    } as never);
+    });
     testStream.end();
 
     const result = await resultPromise;
@@ -365,7 +445,7 @@ describe('runNodeTestFilesAsync', () => {
     t.mock.method(
       nodeTest,
       'run',
-      () => testStream as unknown as TestsStream
+      () => testStream
     );
 
     const resultPromise = runNodeTestFilesAsync(
@@ -384,7 +464,7 @@ describe('runNodeTestFilesAsync', () => {
       name: 'cancelled',
       nesting: 0,
       testNumber: 1
-    } as never);
+    });
     testStream.end();
 
     const result = await resultPromise;
@@ -408,7 +488,7 @@ describe('runNodeTestFilesAsync', () => {
     t.mock.method(
       nodeTest,
       'run',
-      () => testStream as unknown as TestsStream
+      () => testStream
     );
 
     const resultPromise = runNodeTestFilesAsync(
@@ -429,7 +509,7 @@ describe('runNodeTestFilesAsync', () => {
       name: 'example',
       nesting: 0,
       testNumber: 1
-    } as never);
+    });
 
     await assert.rejects(resultPromise, callbackError);
   });
@@ -440,7 +520,7 @@ describe('runNodeTestFilesAsync', () => {
     t.mock.method(
       nodeTest,
       'run',
-      () => testStream as unknown as TestsStream
+      () => testStream
     );
 
     const resultPromise = runNodeTestFilesAsync(
@@ -464,7 +544,7 @@ describe('runNodeTestFilesAsync', () => {
       name: 'example',
       nesting: 0,
       testNumber: 1
-    } as never);
+    });
 
     await assert.rejects(resultPromise, (error: unknown) => {
       assert.ok(error instanceof Error);
@@ -488,12 +568,13 @@ describe('runNodeTestFilesAsync', () => {
     });
     t.mock.method(testStream, 'compose', () => {
       testStream.resume();
+
       return reporterStream;
     });
     t.mock.method(
       nodeTest,
       'run',
-      () => testStream as unknown as TestsStream
+      () => testStream
     );
 
     let settled = false;
@@ -529,7 +610,7 @@ describe('runNodeTestFilesAsync', () => {
       duration_ms: 4,
       file: undefined,
       success: true
-    } as never);
+    });
     testStream.end();
     reporterStream.end('formatted output');
 
@@ -552,6 +633,7 @@ describe('runNodeTestFilesAsync', () => {
         callback();
       }
     });
+
     const initialErrorListeners = output.listenerCount('error');
 
     t.after(() => {
@@ -559,12 +641,13 @@ describe('runNodeTestFilesAsync', () => {
     });
     t.mock.method(testStream, 'compose', () => {
       testStream.resume();
+
       return reporterStream;
     });
     t.mock.method(
       nodeTest,
       'run',
-      () => testStream as unknown as TestsStream
+      () => testStream
     );
 
     const resultPromise = runNodeTestFilesAsync(
@@ -595,16 +678,18 @@ describe('runNodeTestFilesAsync', () => {
         completeWrite = callback;
       }
     });
+
     const initialErrorListeners = output.listenerCount('error');
 
     t.mock.method(testStream, 'compose', () => {
       testStream.resume();
+
       return reporterStream;
     });
     t.mock.method(
       nodeTest,
       'run',
-      () => testStream as unknown as TestsStream
+      () => testStream
     );
 
     const resultPromise = runNodeTestFilesAsync(
@@ -630,7 +715,7 @@ describe('runNodeTestFilesAsync', () => {
       duration_ms: 4,
       file: undefined,
       success: true
-    } as never);
+    });
     testStream.end();
     reporterStream.end('formatted output');
 

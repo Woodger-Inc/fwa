@@ -5,9 +5,12 @@ import type {
   SuiteExecutionOptions,
   SuitePlan,
   SuitePreparationOptions,
+  SuitePreview,
   SuiteRunResult,
   SuiteRunnerOptions
 } from './application/run-suite';
+
+export type { SuiteReporter } from './config';
 
 export type {
   AsyncSuiteRunnerOptions,
@@ -17,6 +20,7 @@ export type {
   SuiteOutput,
   SuitePlan,
   SuitePreparationOptions,
+  SuitePreview,
   SuiteRunResult,
   SuiteRunnerOptions,
   SuiteTestCounts
@@ -36,14 +40,22 @@ function loadSuiteModule(): SuiteModule {
   return loadModule('./bootstrap/suite') as SuiteModule;
 }
 
+/** Start tests with process output and exit status. Preparation can throw synchronously. */
 export function runSuite(options: SuiteRunnerOptions): void {
   loadSuiteModule().runSuite(options);
 }
 
+/** Validate files and apply requested pruning without starting tests. */
 export function prepareSuite(options: SuitePreparationOptions): SuitePlan {
   return loadSuiteModule().prepareSuite(options);
 }
 
+/** Inspect selection and planned deletions without changing files or running tests. */
+export function previewSuite(options: SuitePreparationOptions): SuitePreview {
+  return loadSuiteModule().previewSuite(options);
+}
+
+/** Execute a plan without repeating discovery or changing process exit status. */
 export function runPreparedSuite(
   plan: SuitePlan,
   options?: SuiteExecutionOptions
@@ -51,8 +63,7 @@ export function runPreparedSuite(
   return loadSuiteModule().runPreparedSuite(plan, options);
 }
 
-export function runSuiteAsync(
-  options: AsyncSuiteRunnerOptions
-): Promise<SuiteRunResult> {
+/** Prepare and execute a suite. Test failures resolve to a structured result. */
+export function runSuiteAsync(options: AsyncSuiteRunnerOptions): Promise<SuiteRunResult> {
   return loadSuiteModule().runSuiteAsync(options);
 }

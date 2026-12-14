@@ -1,6 +1,6 @@
 {
   "name": "fwa",
-  "version": "2.1.6",
+  "version": "2.2.0",
   "description": "Compiled TypeScript test runner for Node.js",
   "keywords": [
     "test",
@@ -17,12 +17,9 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://git@github.com/woodger/fwa.git"
+    "url": "git+https://github.com/Woodger-Inc/fwa.git"
   },
   "homepage": "https://woodger.org/fwa",
-  "bugs": {
-    "url": "https://github.com/woodger/fwa/issues"
-  },
   "type": "commonjs",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -42,12 +39,12 @@
     "lint": "oxlint src"
   },
   "dependencies": {
-    "get-tsconfig": "4.14.3",
+    "get-tsconfig": "4.14.7",
     "jsonc-parser": "3.3.1"
   },
   "devDependencies": {
-    "@types/node": "^22.20.7",
-    "oxlint": "1.96.0",
+    "@types/node": "^22.20.8",
+    "oxlint": "1.98.0",
     "oxlint-tsgolint": "^7.0.2009",
     "typescript": "7.0.2"
   }

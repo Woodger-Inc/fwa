@@ -1,4 +1,7 @@
 import { strict as assert } from 'node:assert';
+import { spawnSync } from 'node:child_process';
+import path from 'node:path';
+import process from 'node:process';
 import { describe, test } from 'node:test';
 
 import {
@@ -24,6 +27,42 @@ describe('supportsNodeTestExecArgv', () => {
 });
 
 describe('assertExplicitNodeTestOptionsSupported', () => {
+  test('rejects inline scripts that would be inherited by test processes', () => {
+    const result = spawnSync(process.execPath, [
+      '-e', "require('./index.js').runSuite({ projectDir: 'missing' })"
+    ], { cwd: path.resolve(__dirname, '..'), encoding: 'utf8' });
+
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /Run fwa from a script file/);
+  });
+
+  test('rejects Node modes that can replace the test entrypoint', () => {
+    for (const flag of [
+      '--check', '-c', '--version', '-v', '--help', '-h', '--eval=0', '-e',
+      '--print', '-p', '-pe', '--run=build', '--v8-options', '--test', '-'
+    ]) {
+      assert.throws(
+        () => assertExplicitNodeTestOptionsSupported(
+          { nodeArgs: ['--no-warnings', flag] },
+          '22.10.0'
+        ),
+        /can prevent execution/
+      );
+    }
+
+    assert.doesNotThrow(() => assertExplicitNodeTestOptionsSupported({
+      nodeArgs: ['--no-warnings', '--conditions=development', '--require', './setup.js']
+    }, '22.10.0'));
+
+    assert.throws(() => assertExplicitNodeTestOptionsSupported({
+      nodeArgs: ['--no-warnings', 'other.js']
+    }, '22.10.0'), /positional/);
+
+    assert.throws(() => assertExplicitNodeTestOptionsSupported({
+      nodeArgs: ['--require']
+    }, '22.10.0'), /requires a value/);
+  });
+
   test('accepts default options on older Node.js versions', () => {
     assert.doesNotThrow(() => {
       assertExplicitNodeTestOptionsSupported({}, '20.19.0');

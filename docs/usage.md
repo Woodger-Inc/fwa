@@ -84,7 +84,70 @@ fwa ./packages/example --node-args --no-warnings
 ```
 
 `--node-args` must be the last `fwa` option because all following arguments are
-passed to Node.js test processes.
+passed to Node.js test processes. Modes that replace test execution, such as
+`--check`, `--version`, `--help`, `--eval`, and `--print`, are rejected before
+pruning or running tests. Use `--flag=value` for options with values. Common
+flags such as `--require`, `--import`, and `--conditions` also accept a separate
+value. Positional script arguments are rejected.
+
+## Selection and build checks
+
+```sh
+fwa --strict
+fwa --filter services/payment --exclude integration
+fwa --strict --filter user --prune
+```
+
+`--filter` and `--exclude` match literal, case-sensitive text in compiled
+paths relative to `outDir`. Both slash styles are accepted. Each option can
+be used once. Exclusion wins. Only selected files are checked, pruned, or
+run. An empty selection returns exit code 1.
+
+`--strict` additionally checks for [missing compiled tests](typescript-config.md#strict-mode)
+in the selection. Missing or outdated output blocks both execution and pruning.
+Without this option, discovery starts in `outDir` and only checks existing outputs.
+
+## Preview
+
+```sh
+fwa --list
+fwa --dry-run --strict
+fwa --prune --dry-run
+```
+
+`--list` writes each selected compiled path relative to the project root on
+its own line. It sends diagnostics to stderr. `--dry-run` groups the results
+by readiness, missing sources, outdated outputs, and missing outputs with
+`--strict`. With `--prune`, it also identifies files that would be removed.
+
+Both modes leave files untouched and skip execution. Use one mode per
+invocation. The exit code is 1 if validation blocks the run or if no
+runnable tests would remain.
+
+## Parallelism and reporters
+
+```sh
+fwa --concurrency 4
+fwa --reporter tap
+fwa --reporter junit > results.xml
+fwa --strict --reporter json > results.json
+fwa --strict --dry-run --reporter json > preview.json
+```
+
+By default, Node.js chooses how many test files to run concurrently.
+With process isolation, `--concurrency` limits parallel child processes.
+Use a positive integer, or `1` for sequential execution.
+
+The default reporter is `spec`. The `tap` and `junit` reporters use the native
+Node.js formats. The `json` reporter writes a single [`SuiteRunResult`](api.md#execution-output)
+to stdout, including for failed and empty runs. Either preview mode with
+`--reporter json` writes a [`SuitePreview`](api.md#selection-and-preview).
+TAP and JUnit require execution.
+
+The CLI sends preparation diagnostics to stderr. If preparation fails before
+a run starts, the CLI exits with code 1 without a test report. Use the
+default process isolation for machine-readable output. Tests running with
+`--isolation none` share stdout with the reporter.
 
 ## Options
 
@@ -94,6 +157,13 @@ Usage: fwa [project-root] [options]
 Options:
   -p, --project <path>     TypeScript config file or directory.
   --prune                  Prune stale compiled tests without source.
+  --strict                 Check for missing compiled tests.
+  --filter <text>          Select test paths containing text.
+  --exclude <text>         Exclude test paths containing text.
+  --list                   List selected files without running or pruning.
+  --dry-run                Preview validation and pruning without changes.
+  --concurrency <n>        Limit parallel test processes. Default: auto.
+  --reporter <name>        spec (default), tap, junit, or json.
   -i, --isolation <mode>   Test isolation: process or none. Default: process.
   --node-args <args...>    Pass remaining args to Node test processes.
   -h, --help               Show help.

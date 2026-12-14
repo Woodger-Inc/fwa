@@ -1,15 +1,23 @@
+/**
+ * Adapts node:test streams and reporters to suite events and execution results.
+ * File selection and pruning finish before this adapter receives the test paths.
+ * Callers retain ownership of their output streams and process status.
+ */
+
 import { performance } from 'node:perf_hooks';
 import { Writable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { run, type RunOptions } from 'node:test';
-import { spec } from 'node:test/reporters';
+import { junit, spec, tap } from 'node:test/reporters';
 
 import type {
   SuiteEvent,
+  SuiteExecutionOptions,
   SuiteOutput,
+  SuiteRunResult,
   SuiteTestCounts
 } from '../application/run-suite';
-import { defaultRunnerConfig } from '../config';
+import { defaultRunnerConfig, type SuiteReporter } from '../config';
 import type { TestIsolation } from '../config.types';
 import {
   assertNodeTestExecArgvSupported,
@@ -23,11 +31,9 @@ export type RunNodeTestFilesDependencies = {
   setExitCode(code: number): void;
 };
 
-export type RunNodeTestFilesAsyncOptions = {
-  output?: SuiteOutput;
-  onEvent?: (event: SuiteEvent) => void;
-  signal?: AbortSignal;
-};
+export type RunNodeTestFilesAsyncOptions = Omit<SuiteExecutionOptions, 'isolation' | 'nodeArgs'>;
+
+const nativeReporters = { spec, tap, junit };
 
 export type NodeTestExecutionResult = {
   success: boolean;
@@ -56,7 +62,7 @@ type NativeTestResultEvent = {
     };
     type?: string;
   };
-  nesting?: number;
+  nesting: number;
   skip?: string | boolean;
   todo?: string | boolean;
 };
@@ -67,22 +73,66 @@ const cancelledFailureTypes = new Set([
   'testTimeoutFailure'
 ]);
 
+// The native in-process harness and imported test modules survive a run.
+// A second stream may never end, even after the first one has completed.
+let inProcessRunStarted = false;
+
+/** Reject unsupported cancellation and reuse of the process-wide test harness. */
+export function assertInProcessRunAvailable(
+  isolation: TestIsolation | undefined,
+  signal?: AbortSignal
+): void {
+  if (isolation !== 'none') {
+    return;
+  }
+
+  if (signal !== undefined) {
+    throw new Error('AbortSignal requires isolation "process".');
+  }
+
+  if (inProcessRunStarted) {
+    throw new Error('Isolation "none" supports only one run. Use isolation "process" for repeated runs.');
+  }
+}
+
+/** Reserve in-process execution only after Node returns a stream. */
+function startTestRun(
+  testFiles: string[],
+  isolation: TestIsolation,
+  nodeArgs: readonly string[],
+  concurrency?: number,
+  signal?: AbortSignal
+): ReturnType<typeof run> {
+  assertInProcessRunAvailable(isolation, signal);
+
+  const stream = run(createRunOptions(testFiles, isolation, nodeArgs, concurrency, signal));
+
+  if (isolation === 'none') {
+    inProcessRunStarted = true;
+  }
+
+  return stream;
+}
+
+/** Omit unsupported native options when the caller uses compatible defaults. */
 function createRunOptions(
   testFiles: string[],
   isolation: TestIsolation,
   nodeArgs: readonly string[],
+  concurrency?: number,
   signal?: AbortSignal
 ): RunOptions {
   const runOptions: RunOptions = {
     files: testFiles,
-    concurrency: defaultRunnerConfig.nodeTest.concurrency
+    concurrency: concurrency ?? defaultRunnerConfig.nodeTest.concurrency
   };
 
   // Older supported Node.js versions ignore newer run() options. Keep the
   // default path compatible, but fail if a non-default behavior is required.
   if (supportsNodeTestIsolation()) {
     runOptions.isolation = isolation;
-  } else if (isolation === 'none') {
+  }
+  else if (isolation === 'none') {
     assertNodeTestIsolationSupported();
   }
 
@@ -98,6 +148,7 @@ function createRunOptions(
   return runOptions;
 }
 
+/** Allocate independent counters for runs without a native summary. */
 function createEmptyCounts(): SuiteTestCounts {
   return {
     cancelled: 0,
@@ -110,13 +161,80 @@ function createEmptyCounts(): SuiteTestCounts {
   };
 }
 
-function eventData(data: object): Readonly<Record<string, unknown>> {
-  return data as Readonly<Record<string, unknown>>;
+/** Native event payloads vary by Node.js version. Only inspect fields used by the runner. */
+function isEventData(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function normalizeSummaryCounts(
-  summary: NativeSummary
-): SuiteTestCounts {
+/** Validate the fields used to distinguish failures, skips and cancellations. */
+function isNativeTestResult(value: unknown): value is NativeTestResultEvent {
+  if (!isEventData(value)) {
+    return false;
+  }
+
+  const { nesting, skip, todo, details } = value;
+
+  if (typeof nesting !== 'number' || !Number.isSafeInteger(nesting) || nesting < 0) {
+    return false;
+  }
+
+  for (const marker of [skip, todo]) {
+    if (marker !== undefined && typeof marker !== 'string' && typeof marker !== 'boolean') {
+      return false;
+    }
+  }
+
+  if (details === undefined) {
+    return true;
+  }
+
+  if (!isEventData(details)) {
+    return false;
+  }
+
+  const { type, error } = details;
+
+  if (type !== undefined && typeof type !== 'string') {
+    return false;
+  }
+
+  if (error === undefined) {
+    return true;
+  }
+
+  return isEventData(error)
+    && (error['failureType'] === undefined || typeof error['failureType'] === 'string');
+}
+
+/** Check native counters before deriving a result or notifying callers. */
+function isNativeSummary(value: unknown): value is NativeSummary {
+  if (!isEventData(value) || typeof value['success'] !== 'boolean') {
+    return false;
+  }
+
+  const { counts, duration_ms: duration } = value;
+
+  if (!isEventData(counts) || typeof duration !== 'number' || !Number.isFinite(duration)) {
+    return false;
+  }
+
+  for (const key of ['cancelled', 'failed', 'passed', 'skipped', 'suites', 'tests', 'todo']) {
+    const count = counts[key];
+
+    if (key === 'failed' && count === undefined) {
+      continue;
+    }
+
+    if (typeof count !== 'number' || !Number.isSafeInteger(count) || count < 0) {
+      return false;
+    }
+  }
+
+  return duration >= 0;
+}
+
+/** Derive failures on runtimes that omit the failed counter. */
+function normalizeSummaryCounts(summary: NativeSummary): SuiteTestCounts {
   const failed = summary.counts.failed ?? Math.max(
     0,
     summary.counts.tests
@@ -137,6 +255,7 @@ function normalizeSummaryCounts(
   };
 }
 
+/** Update fallback counts and indicate whether the result fails the run. */
 function recordFallbackResult(
   counts: SuiteTestCounts,
   event: NativeTestResultEvent,
@@ -176,18 +295,22 @@ function recordFallbackResult(
   }
 
   counts.failed += 1;
+
   return true;
 }
 
+/** Normalize arbitrary callback failures for stream error handling. */
 function toError(error: unknown): Error {
   return error instanceof Error ? error : new Error(String(error));
 }
 
+/** Isolate pipeline teardown from the caller-owned destination. */
 function createOutputForwarder(output: SuiteOutput): {
   dispose(): void;
   stream: Writable;
 } {
   const stream = new Writable({
+    /** Wait for the destination callback before accepting another chunk. */
     write(chunk: unknown, _encoding, callback) {
       if (
         typeof chunk !== 'string'
@@ -203,11 +326,14 @@ function createOutputForwarder(output: SuiteOutput): {
         output.write(chunk, (error?: Error | null) => {
           callback(error ?? undefined);
         });
-      } catch (error) {
+      }
+      catch (error) {
         callback(toError(error));
       }
     }
   });
+
+  /** Propagate destination errors to the active pipeline. */
   const handleOutputError = (error: unknown): void => {
     stream.destroy(toError(error));
   };
@@ -215,11 +341,30 @@ function createOutputForwarder(output: SuiteOutput): {
   output.on('error', handleOutputError);
 
   return {
+    /** Detach only the listener registered for this run. */
     dispose: () => {
       output.removeListener('error', handleOutputError);
     },
     stream
   };
+}
+
+/** Write one normalized summary using the same caller-owned output contract. */
+export async function writeJsonReport(
+  output: SuiteOutput,
+  result: Promise<SuiteRunResult>
+): Promise<SuiteRunResult> {
+  const forwarder = createOutputForwarder(output);
+
+  try {
+    await pipeline(async function* () {
+      yield `${JSON.stringify(await result)}\n`;
+    }, forwarder.stream);
+
+    return await result;
+  } finally {
+    forwarder.dispose();
+  }
 }
 
 /**
@@ -232,16 +377,22 @@ export function runNodeTestFiles(
   testFiles: string[],
   isolation: TestIsolation,
   nodeArgs: readonly string[],
-  dependencies: RunNodeTestFilesDependencies
+  dependencies: RunNodeTestFilesDependencies,
+  reporter: Exclude<SuiteReporter, 'json'> = 'spec',
+  concurrency?: number
 ): void {
-  const testStream = run(createRunOptions(testFiles, isolation, nodeArgs));
+  const testStream = startTestRun(testFiles, isolation, nodeArgs, concurrency);
 
   testStream.on('test:fail', (data) => {
-    const event = data as unknown as NativeTestResultEvent;
+    if (!isNativeTestResult(data)) {
+      dependencies.setExitCode(1);
+      dependencies.reportError(new TypeError('Invalid test:fail event.'));
+      return;
+    }
 
     // node:test reports failed TODO tests through test:fail even though they do
     // not make the native run unsuccessful.
-    if (event.skip === undefined && event.todo === undefined) {
+    if (data.skip === undefined && data.todo === undefined) {
       dependencies.setExitCode(1);
     }
   });
@@ -252,7 +403,7 @@ export function runNodeTestFiles(
   });
 
   testStream
-    .compose(spec)
+    .compose(nativeReporters[reporter])
     .on('error', (error) => {
       dependencies.setExitCode(1);
       dependencies.reportError(error);
@@ -273,22 +424,24 @@ export async function runNodeTestFilesAsync(
   nodeArgs: readonly string[],
   options: RunNodeTestFilesAsyncOptions = {}
 ): Promise<NodeTestExecutionResult> {
-  const runOptions = createRunOptions(
+  const startedAt = performance.now();
+  const testStream = startTestRun(
     testFiles,
     isolation,
     nodeArgs,
+    options.concurrency,
     options.signal
   );
-  const startedAt = performance.now();
-  const testStream = run(runOptions);
+
   let rejectExecution: ((error: unknown) => void) | undefined;
   const resultPromise = new Promise<NodeTestExecutionResult>((resolve, reject) => {
     const fallbackCounts = createEmptyCounts();
     let fallbackTopLevel = 0;
-    let summary: NativeSummary | undefined;
+    let summary: NodeTestExecutionResult | undefined;
     let hasFailure = false;
     let settled = false;
 
+    /** Settle once when stream and callback failures overlap. */
     const rejectOnce = (error: unknown): void => {
       if (settled) {
         return;
@@ -300,35 +453,36 @@ export async function runNodeTestFilesAsync(
 
     rejectExecution = rejectOnce;
 
-    const notify = (
-      type: SuiteEvent['type'],
-      data: object
-    ): void => {
+    /** Route callback exceptions to the same promise as native stream errors. */
+    const notify = (type: SuiteEvent['type'], data: object): void => {
       if (settled || options.onEvent === undefined) {
         return;
       }
 
+      if (!isEventData(data)) {
+        rejectOnce(new TypeError(`Invalid test:${type} event.`));
+        return;
+      }
+
       try {
-        options.onEvent({
-          type,
-          data: eventData(data)
-        });
-      } catch (error) {
+        options.onEvent({ type, data });
+      }
+      catch (error) {
         rejectOnce(error);
       }
     };
 
+    /** Synthesize a summary only when Node emitted none. */
     const resolveResult = (): void => {
       if (settled) {
         return;
       }
 
       const success = summary?.success ?? !hasFailure;
-      const counts = summary === undefined
-        ? { ...fallbackCounts }
-        : normalizeSummaryCounts(summary);
-      const durationMs = summary?.duration_ms
+      const counts = summary?.counts ?? { ...fallbackCounts };
+      const durationMs = summary?.durationMs
         ?? performance.now() - startedAt;
+
       const result = {
         success,
         counts,
@@ -355,33 +509,39 @@ export async function runNodeTestFilesAsync(
       resolve(result);
     };
 
-    testStream.on('test:pass', (data) => {
-      const event = data as unknown as NativeTestResultEvent;
+    /** Accumulate fallback counts before exposing the native event. */
+    const recordResult = (type: 'pass' | 'fail', data: unknown): void => {
+      if (!isNativeTestResult(data)) {
+        rejectOnce(new TypeError(`Invalid test:${type} event.`));
+        return;
+      }
 
-      if (event.nesting === 0) {
+      if (data.nesting === 0) {
         fallbackTopLevel += 1;
       }
 
-      recordFallbackResult(fallbackCounts, event, true);
-      notify('pass', data);
-    });
-
-    testStream.on('test:fail', (data) => {
-      const event = data as unknown as NativeTestResultEvent;
-
-      if (event.nesting === 0) {
-        fallbackTopLevel += 1;
-      }
-
-      if (recordFallbackResult(fallbackCounts, event, false)) {
+      if (recordFallbackResult(fallbackCounts, data, type === 'pass')) {
         hasFailure = true;
       }
 
-      notify('fail', data);
-    });
+      notify(type, data);
+    };
+
+    testStream.on('test:pass', (data) => recordResult('pass', data));
+    testStream.on('test:fail', (data) => recordResult('fail', data));
 
     testStream.on('test:summary', (data) => {
-      summary = data as unknown as NativeSummary;
+      if (!isNativeSummary(data)) {
+        rejectOnce(new TypeError('Invalid test:summary event.'));
+        return;
+      }
+
+      summary = {
+        counts: normalizeSummaryCounts(data),
+        durationMs: data.duration_ms,
+        success: data.success
+      };
+
       notify('summary', data);
     });
 
@@ -397,12 +557,15 @@ export async function runNodeTestFilesAsync(
     testStream.once('end', resolveResult);
   });
 
-  if (options.output === undefined) {
+  // JSON is emitted once from the normalized result, including on older
+  // Node.js versions without native summary events.
+  if (options.output === undefined || options.reporter === 'json') {
     testStream.resume();
 
     try {
       return await resultPromise;
-    } catch (error) {
+    }
+    catch (error) {
       testStream.destroy(toError(error));
       throw error;
     }
@@ -411,8 +574,9 @@ export async function runNodeTestFilesAsync(
   let reporter: ReturnType<typeof testStream.compose>;
 
   try {
-    reporter = testStream.compose(spec);
-  } catch (error) {
+    reporter = testStream.compose(nativeReporters[options.reporter ?? 'spec']);
+  }
+  catch (error) {
     const executionError = toError(error);
 
     rejectExecution?.(executionError);
@@ -429,7 +593,8 @@ export async function runNodeTestFilesAsync(
     ]);
 
     return result;
-  } catch (error) {
+  }
+  catch (error) {
     const executionError = toError(error);
 
     rejectExecution?.(executionError);

@@ -1,12 +1,19 @@
 /**
- * Compiled JavaScript test file extensions supported by the runner.
+ * Defines the runner configuration contract for test extensions and Node.js defaults.
+ * The values live in config.ts and project-specific options are resolved by bootstrap.
  */
-export type CompiledTestExtension = '.test.js' | '.spec.js';
 
 /**
- * Source TypeScript test file extensions supported by the runner.
+ * Compiled JavaScript test file extensions supported by the runner.
  */
-export type SourceTestExtension = '.test.ts' | '.spec.ts';
+export type CompiledTestExtension = `.${'test' | 'spec'}.${'js' | 'mjs' | 'cjs'}`;
+
+/**
+ * Source test file extensions supported by the runner.
+ */
+export type SourceTestExtension =
+  | CompiledTestExtension
+  | `.${'test' | 'spec'}.${'ts' | 'tsx' | 'jsx' | 'mts' | 'cts'}`;
 
 /**
  * Any test file extension known by the runner.
@@ -19,11 +26,11 @@ export type TestExtension = CompiledTestExtension | SourceTestExtension;
 export type TestIsolation = 'process' | 'none';
 
 /**
- * Mapping between compiled JavaScript tests and their source TypeScript tests.
+ * Mapping between compiled JavaScript tests and possible source extensions.
  */
 export type TestFileExtensionPair = {
   compiled: CompiledTestExtension;
-  source: SourceTestExtension;
+  sources: readonly SourceTestExtension[];
 };
 
 /**

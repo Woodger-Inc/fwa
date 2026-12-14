@@ -4,6 +4,27 @@ import { describe, test } from 'node:test';
 import { runCli } from './cli';
 
 describe('runCli', () => {
+  test('passes --concurrency 1 to the runner as a numeric limit', () => {
+    let concurrency: number | undefined;
+
+    runCli({
+      args: ['--concurrency', '1'],
+      defaultProjectDir: '/project',
+      runnerFile: '/project/dist/bin.js'
+    }, {
+      previewSuite: () => assert.fail('Unexpected preview'),
+      readVersion: () => assert.fail('Unexpected version read'),
+      runSuite: (options) => {
+        concurrency = options.concurrency;
+      },
+      setExitCode: () => assert.fail('Unexpected exit code'),
+      writeStderr: (message) => assert.fail(message),
+      writeStdout: (message) => assert.fail(message)
+    });
+
+    assert.equal(concurrency, 1);
+  });
+
   test('prints help for --help', () => {
     const stdout: string[] = [];
     let exitCode: number | undefined;
@@ -14,6 +35,7 @@ describe('runCli', () => {
       defaultProjectDir: '/project',
       runnerFile: '/project/dist/bin.js'
     }, {
+      previewSuite: () => assert.fail('Unexpected preview'),
       readVersion: () => {
         assert.fail('Unexpected version read');
       },
@@ -40,6 +62,13 @@ describe('runCli', () => {
         'Options:',
         '  -p, --project <path>     TypeScript config file or directory.',
         '  --prune                  Prune stale compiled tests without source.',
+        '  --strict                 Check for missing compiled tests.',
+        '  --filter <text>          Select test paths containing text.',
+        '  --exclude <text>         Exclude test paths containing text.',
+        '  --list                   List selected files without running or pruning.',
+        '  --dry-run                Preview validation and pruning without changes.',
+        '  --concurrency <n>        Limit parallel test processes. Default: auto.',
+        '  --reporter <name>        spec (default), tap, junit, or json.',
         '  -i, --isolation <mode>   Test isolation: process or none. Default: process.',
         '  --node-args <args...>    Pass remaining args to Node test processes.',
         '  -h, --help               Show help.',
@@ -59,6 +88,7 @@ describe('runCli', () => {
       defaultProjectDir: '/project',
       runnerFile: '/project/dist/bin.js'
     }, {
+      previewSuite: () => assert.fail('Unexpected preview'),
       readVersion: () => {
         assert.fail('Unexpected version read');
       },
@@ -85,6 +115,13 @@ describe('runCli', () => {
         'Options:',
         '  -p, --project <path>     TypeScript config file or directory.',
         '  --prune                  Prune stale compiled tests without source.',
+        '  --strict                 Check for missing compiled tests.',
+        '  --filter <text>          Select test paths containing text.',
+        '  --exclude <text>         Exclude test paths containing text.',
+        '  --list                   List selected files without running or pruning.',
+        '  --dry-run                Preview validation and pruning without changes.',
+        '  --concurrency <n>        Limit parallel test processes. Default: auto.',
+        '  --reporter <name>        spec (default), tap, junit, or json.',
         '  -i, --isolation <mode>   Test isolation: process or none. Default: process.',
         '  --node-args <args...>    Pass remaining args to Node test processes.',
         '  -h, --help               Show help.',
@@ -104,6 +141,7 @@ describe('runCli', () => {
       defaultProjectDir: '/project',
       runnerFile: '/project/dist/bin.js'
     }, {
+      previewSuite: () => assert.fail('Unexpected preview'),
       readVersion: () => '2.0.0-alpha',
       runSuite: () => {
         suiteWasRun = true;
@@ -133,6 +171,7 @@ describe('runCli', () => {
       defaultProjectDir: '/project',
       runnerFile: '/project/dist/bin.js'
     }, {
+      previewSuite: () => assert.fail('Unexpected preview'),
       readVersion: () => {
         assert.fail('Unexpected version read');
       },
@@ -164,6 +203,7 @@ describe('runCli', () => {
       defaultProjectDir: '/project',
       runnerFile: '/project/dist/bin.js'
     }, {
+      previewSuite: () => assert.fail('Unexpected preview'),
       readVersion: () => {
         assert.fail('Unexpected version read');
       },
@@ -199,6 +239,7 @@ describe('runCli', () => {
       defaultProjectDir: '/project',
       runnerFile: '/project/dist/bin.js'
     }, {
+      previewSuite: () => assert.fail('Unexpected preview'),
       readVersion: () => {
         assert.fail('Unexpected version read');
       },
@@ -236,6 +277,7 @@ describe('runCli', () => {
       defaultProjectDir: '/project',
       runnerFile: '/project/dist/bin.js'
     }, {
+      previewSuite: () => assert.fail('Unexpected preview'),
       readVersion: () => {
         assert.fail('Unexpected version read');
       },
@@ -268,6 +310,7 @@ describe('runCli', () => {
       defaultProjectDir: '/project',
       runnerFile: '/project/dist/bin.js'
     }, {
+      previewSuite: () => assert.fail('Unexpected preview'),
       readVersion: () => {
         assert.fail('Unexpected version read');
       },
@@ -299,6 +342,7 @@ describe('runCli', () => {
       defaultProjectDir: '/project',
       runnerFile: '/project/dist/bin.js'
     }, {
+      previewSuite: () => assert.fail('Unexpected preview'),
       readVersion: () => {
         assert.fail('Unexpected version read');
       },
@@ -331,6 +375,7 @@ describe('runCli', () => {
       defaultProjectDir: '/project',
       runnerFile: '/project/dist/bin.js'
     }, {
+      previewSuite: () => assert.fail('Unexpected preview'),
       readVersion: () => {
         assert.fail('Unexpected version read');
       },
@@ -363,6 +408,7 @@ describe('runCli', () => {
       defaultProjectDir: '/project',
       runnerFile: '/project/dist/bin.js'
     }, {
+      previewSuite: () => assert.fail('Unexpected preview'),
       readVersion: () => {
         assert.fail('Unexpected version read');
       },
@@ -399,6 +445,7 @@ describe('runCli', () => {
       defaultProjectDir: '/project',
       runnerFile: '/project/dist/bin.js'
     }, {
+      previewSuite: () => assert.fail('Unexpected preview'),
       readVersion: () => {
         assert.fail('Unexpected version read');
       },
@@ -433,6 +480,7 @@ describe('runCli', () => {
       defaultProjectDir: '/project',
       runnerFile: '/project/dist/bin.js'
     }, {
+      previewSuite: () => assert.fail('Unexpected preview'),
       readVersion: () => {
         assert.fail('Unexpected version read');
       },
@@ -468,6 +516,7 @@ describe('runCli', () => {
       defaultProjectDir: '/project',
       runnerFile: '/project/dist/bin.js'
     }, {
+      previewSuite: () => assert.fail('Unexpected preview'),
       readVersion: () => {
         assert.fail('Unexpected version read');
       },
@@ -505,6 +554,7 @@ describe('runCli', () => {
       defaultProjectDir: '/project',
       runnerFile: '/project/dist/bin.js'
     }, {
+      previewSuite: () => assert.fail('Unexpected preview'),
       readVersion: () => {
         assert.fail('Unexpected version read');
       },
@@ -537,6 +587,7 @@ describe('runCli', () => {
       defaultProjectDir: '/project',
       runnerFile: '/project/dist/bin.js'
     }, {
+      previewSuite: () => assert.fail('Unexpected preview'),
       readVersion: () => {
         assert.fail('Unexpected version read');
       },
@@ -574,6 +625,7 @@ describe('runCli', () => {
       defaultProjectDir: '/project',
       runnerFile: '/project/dist/bin.js'
     }, {
+      previewSuite: () => assert.fail('Unexpected preview'),
       readVersion: () => {
         assert.fail('Unexpected version read');
       },
@@ -609,6 +661,7 @@ describe('runCli', () => {
       defaultProjectDir: '/project',
       runnerFile: '/project/dist/bin.js'
     }, {
+      previewSuite: () => assert.fail('Unexpected preview'),
       readVersion: () => {
         assert.fail('Unexpected version read');
       },
@@ -641,6 +694,7 @@ describe('runCli', () => {
       defaultProjectDir: '/project',
       runnerFile: '/project/dist/bin.js'
     }, {
+      previewSuite: () => assert.fail('Unexpected preview'),
       readVersion: () => {
         assert.fail('Unexpected version read');
       },
@@ -678,6 +732,7 @@ describe('runCli', () => {
       defaultProjectDir: '/project',
       runnerFile: '/project/dist/bin.js'
     }, {
+      previewSuite: () => assert.fail('Unexpected preview'),
       readVersion: () => {
         assert.fail('Unexpected version read');
       },
@@ -713,6 +768,7 @@ describe('runCli', () => {
       defaultProjectDir: '/project',
       runnerFile: '/project/dist/bin.js'
     }, {
+      previewSuite: () => assert.fail('Unexpected preview'),
       readVersion: () => {
         assert.fail('Unexpected version read');
       },
@@ -745,6 +801,7 @@ describe('runCli', () => {
       defaultProjectDir: '/project',
       runnerFile: '/project/dist/bin.js'
     }, {
+      previewSuite: () => assert.fail('Unexpected preview'),
       readVersion: () => {
         assert.fail('Unexpected version read');
       },
@@ -780,6 +837,7 @@ describe('runCli', () => {
       defaultProjectDir: '/project',
       runnerFile: '/project/dist/bin.js'
     }, {
+      previewSuite: () => assert.fail('Unexpected preview'),
       readVersion: () => {
         assert.fail('Unexpected version read');
       },

@@ -1,16 +1,15 @@
+/**
+ * Resolves the selected config into directories and an optional source matcher.
+ * The parser handles inheritance and validation. Test discovery uses the resolved paths.
+ */
+
 import fs from 'node:fs';
 import path from 'node:path';
+import { createFilesMatcher } from 'get-tsconfig';
 
 import { defaultRunnerConfig } from '../config';
 import { toProjectPath } from './project-path';
 import { parseRunnerTsConfig } from './tsconfig-parser';
-
-/**
- * Resolves TypeScript project config into source and output directories.
- *
- * The dedicated config parser keeps the consumer's TypeScript package and
- * compiler version outside the runner dependency graph.
- */
 
 /**
  * Source and output directories resolved from TypeScript config.
@@ -18,6 +17,8 @@ import { parseRunnerTsConfig } from './tsconfig-parser';
 export type TsConfigDirectories = {
   sourceDir: string;
   distDir: string;
+  allowJs: boolean;
+  matchesSource?: (file: string) => boolean;
 };
 
 /**
@@ -26,15 +27,18 @@ export type TsConfigDirectories = {
 function isFile(file: string): boolean {
   try {
     return fs.statSync(file).isFile();
-  } catch {
+  }
+  catch {
     return false;
   }
 }
 
+/** Recognize directory arguments that need the default config filename. */
 function isDirectory(directory: string): boolean {
   try {
     return fs.statSync(directory).isDirectory();
-  } catch {
+  }
+  catch {
     return false;
   }
 }
@@ -63,16 +67,18 @@ function resolveTsConfigFile(projectDir: string, projectPath: string | undefined
 /**
  * Reads source and output directories through a dedicated config parser.
  *
- * Only path resolution belongs to the runner. The consumer's build remains
- * responsible for validating all other compiler options and source files.
+ * Source matching also needs to know whether JavaScript inputs are enabled.
  */
 export function readTsConfigDirectories(
   projectDir: string,
-  projectPath?: string
+  projectPath?: string,
+  strict = false
 ): TsConfigDirectories {
   const configFile = resolveTsConfigFile(projectDir, projectPath);
   const configDir = path.dirname(configFile);
-  const parsedConfig = parseRunnerTsConfig(configFile, projectDir);
+
+  const parsedConfig = parseRunnerTsConfig(configFile, projectDir, strict);
+
   const sourceDir = parsedConfig.compilerOptions?.rootDir;
   const distDir = parsedConfig.compilerOptions?.outDir;
 
@@ -82,10 +88,18 @@ export function readTsConfigDirectories(
     );
   }
 
-  return {
+  const directories: TsConfigDirectories = {
     sourceDir: sourceDir === undefined
       ? configDir
       : path.resolve(configDir, sourceDir),
-    distDir: path.resolve(configDir, distDir)
+    distDir: path.resolve(configDir, distDir),
+    allowJs: parsedConfig.compilerOptions?.allowJs ?? parsedConfig.compilerOptions?.checkJs ?? false
   };
+
+  if (strict) {
+    const match = createFilesMatcher({ path: configFile, config: parsedConfig });
+    directories.matchesSource = (file) => match(file) !== undefined;
+  }
+
+  return directories;
 }

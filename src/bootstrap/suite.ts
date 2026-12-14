@@ -1,8 +1,14 @@
+/**
+ * Connects suite operations to project configuration, filesystem and Node.js adapters.
+ * The application owns test selection. Only the compatibility runner sets process exit codes.
+ */
+
 import path from 'node:path';
 import process from 'node:process';
 
 import { defaultRunnerConfig } from '../config';
 import {
+  discoverSuiteFiles,
   prepareSuiteUseCase,
   runSuiteUseCase,
   type AsyncSuiteRunnerOptions,
@@ -10,17 +16,21 @@ import {
   type SuiteExecutionOptions,
   type SuitePlan,
   type SuitePreparationOptions,
+  type SuitePreview,
   type SuiteRunResult,
   type SuiteRunnerOptions
 } from '../application/run-suite';
 import {
+  assertInProcessRunAvailable,
   runNodeTestFiles,
-  runNodeTestFilesAsync
+  runNodeTestFilesAsync,
+  writeJsonReport
 } from '../infrastructure/node-test';
 import {
   assertDirectory,
   checkCompiledTests,
-  collectTestFiles
+  collectTestFiles,
+  inspectCompiledTests
 } from '../infrastructure/test-files';
 import { readTsConfigDirectories } from '../infrastructure/tsconfig-directories';
 import { toProjectPath } from '../infrastructure/project-path';
@@ -32,58 +42,77 @@ import { assertExplicitNodeTestOptionsSupported } from '../infrastructure/node-r
  * Source and output directories always come from tsconfig so the runner follows
  * the same project layout rules as a normal TypeScript build.
  */
-export function resolveSuiteOptions(
-  options: SuiteRunnerOptions
-): ResolvedSuiteRunnerOptions {
+export function resolveSuiteOptions(options: SuiteRunnerOptions): ResolvedSuiteRunnerOptions {
   const projectDir = path.resolve(options.projectDir);
+  const { prune, strict, runnerFile, log } = options;
+
+  for (const [name, value] of Object.entries({ prune, strict })) {
+    if (value !== undefined && typeof value !== 'boolean') {
+      throw new TypeError(`${name} must be a boolean.`);
+    }
+  }
+
+  if (runnerFile !== undefined && typeof runnerFile !== 'string') {
+    throw new TypeError('runnerFile must be a string.');
+  }
+
+  if (log !== undefined && typeof log !== 'function') {
+    throw new TypeError('log must be a function.');
+  }
+
   const tsConfigDirectories = readTsConfigDirectories(
     projectDir,
-    options.tsConfigPath
+    options.tsConfigPath,
+    strict
   );
 
   const resolvedOptions: ResolvedSuiteRunnerOptions = {
     projectDir,
-    distDir: path.resolve(
-      projectDir,
-      tsConfigDirectories.distDir
-    ),
-    sourceDir: path.resolve(
-      projectDir,
-      tsConfigDirectories.sourceDir
-    ),
-    runnerFile: options.runnerFile ?? __filename,
-    prune: options.prune ?? defaultRunnerConfig.pruneStaleCompiledTests,
+    ...tsConfigDirectories,
+    runnerFile: runnerFile ?? __filename,
+    prune: prune ?? defaultRunnerConfig.pruneStaleCompiledTests,
     isolation: options.isolation ?? defaultRunnerConfig.nodeTest.defaultIsolation,
     nodeArgs: options.nodeArgs ?? defaultRunnerConfig.nodeTest.defaultNodeArgs
   };
+
+  for (const name of ['filter', 'exclude'] as const) {
+    const value = options[name];
+
+    if (value !== undefined) {
+      if (typeof value !== 'string' || !value.trim()) {
+        throw new TypeError(`${name} must be a non-empty string.`);
+      }
+
+      resolvedOptions[name] = value.replaceAll('\\', '/');
+    }
+  }
 
   if (resolvedOptions.isolation === 'none' && resolvedOptions.nodeArgs.length > 0) {
     throw new Error('Node args cannot be used with isolation "none".');
   }
 
-  if (options.log !== undefined) {
-    resolvedOptions.log = options.log;
+  if (log !== undefined) {
+    resolvedOptions.log = log;
   }
 
   return resolvedOptions;
 }
 
-function prepareSuiteWithResolvedOptions(
-  options: ResolvedSuiteRunnerOptions
-): SuitePlan {
-  return prepareSuiteUseCase(
-    options,
-    {
-      assertDirectory,
-      collectTestFiles,
-      checkCompiledTests,
-      resolvePath: (file) => path.resolve(file),
-      toProjectPath,
-      // Library calls are quiet by default. A caller-provided `log` has
-      // already been retained in the resolved options.
-      warn: () => undefined
-    }
-  );
+const preparationDependencies = {
+  assertDirectory,
+  collectTestFiles,
+  checkCompiledTests,
+  resolvePath: (file: string) => path.resolve(file),
+  toProjectPath,
+  warn: () => undefined
+};
+
+/** Inspect without reporting, pruning, or starting the native test runner. */
+export function previewSuite(options: SuitePreparationOptions): SuitePreview {
+  const resolved = resolveSuiteOptions(options);
+  const { files, checkOptions } = discoverSuiteFiles(resolved, preparationDependencies);
+
+  return inspectCompiledTests(files, checkOptions);
 }
 
 /**
@@ -93,9 +122,10 @@ function prepareSuiteWithResolvedOptions(
  * process exit-code or reporter-output side effects.
  */
 export function prepareSuite(options: SuitePreparationOptions): SuitePlan {
-  return prepareSuiteWithResolvedOptions(resolveSuiteOptions(options));
+  return prepareSuiteUseCase(resolveSuiteOptions(options), preparationDependencies);
 }
 
+/** Represent an empty selection without starting a native test stream. */
 function createEmptySuiteResult(testFiles: readonly string[]): SuiteRunResult {
   return {
     status: 'empty',
@@ -114,6 +144,30 @@ function createEmptySuiteResult(testFiles: readonly string[]): SuiteRunResult {
   };
 }
 
+/** Check caller-provided hooks before preparation can remove any files. */
+function assertAsyncOptions(options: SuiteExecutionOptions): void {
+  assertExplicitNodeTestOptionsSupported(options);
+
+  const { onEvent, output, signal } = options;
+
+  if (onEvent !== undefined && typeof onEvent !== 'function') {
+    throw new TypeError('onEvent must be a function.');
+  }
+
+  if (output !== undefined && (
+    typeof output?.write !== 'function'
+    || typeof output.on !== 'function'
+    || typeof output.removeListener !== 'function'
+  )) {
+    throw new TypeError('output must provide write, on and removeListener methods.');
+  }
+
+  if (signal !== undefined && !(signal instanceof AbortSignal)) {
+    throw new TypeError('signal must be an AbortSignal.');
+  }
+}
+
+/** Resolve native defaults for an already prepared plan. */
 function resolveExecutionOptions(
   options: SuiteExecutionOptions
 ): Required<Pick<SuiteExecutionOptions, 'isolation' | 'nodeArgs'>>
@@ -142,10 +196,22 @@ export async function runPreparedSuite(
   plan: SuitePlan,
   options: SuiteExecutionOptions = {}
 ): Promise<SuiteRunResult> {
-  assertExplicitNodeTestOptionsSupported(options);
+  assertAsyncOptions(options);
 
-  const executionOptions = resolveExecutionOptions(options);
+  const result = executePlan(plan, resolveExecutionOptions(options));
 
+  if (options.reporter === 'json' && options.output !== undefined) {
+    return writeJsonReport(options.output, result);
+  }
+
+  return result;
+}
+
+/** Translate native results into suite status without modifying process state. */
+async function executePlan(
+  plan: SuitePlan,
+  executionOptions: ReturnType<typeof resolveExecutionOptions>
+): Promise<SuiteRunResult> {
   if (plan.testFiles.length === 0) {
     return createEmptySuiteResult(plan.testFiles);
   }
@@ -172,10 +238,9 @@ export async function runPreparedSuite(
  * Configuration and preparation failures reject the promise. Test failures
  * resolve to a result with `status: 'failed'`.
  */
-export async function runSuiteAsync(
-  options: AsyncSuiteRunnerOptions
-): Promise<SuiteRunResult> {
-  assertExplicitNodeTestOptionsSupported(options);
+export async function runSuiteAsync(options: AsyncSuiteRunnerOptions): Promise<SuiteRunResult> {
+  assertAsyncOptions(options);
+  assertInProcessRunAvailable(options.isolation, options.signal);
 
   const plan = prepareSuite(options);
 
@@ -191,13 +256,37 @@ export async function runSuiteAsync(
  */
 export function runSuite(options: SuiteRunnerOptions): void {
   assertExplicitNodeTestOptionsSupported(options);
+  assertInProcessRunAvailable(options.isolation);
+
+  const resolved = resolveSuiteOptions(options);
+  const warn = (message: string): void => console.warn(message);
+  const { reporter, concurrency } = options;
+
+  if (reporter === 'json') {
+    // Preserve synchronous preparation errors while sharing the JSON result
+    // and summary fallback with the asynchronous API.
+    const plan = prepareSuiteUseCase(resolved, { ...preparationDependencies, warn });
+
+    if (!plan.testFiles.length) {
+      process.exitCode = 1;
+    }
+
+    void runPreparedSuite(plan, { ...options, output: process.stdout }).then((result) => {
+      if (result.exitCode) {
+        process.exitCode = result.exitCode;
+      }
+    }, (error: unknown) => {
+      process.exitCode = 1;
+      console.error(error);
+    });
+
+    return;
+  }
 
   runSuiteUseCase(
-    resolveSuiteOptions(options),
+    resolved,
     {
-      assertDirectory,
-      collectTestFiles,
-      checkCompiledTests,
+      ...preparationDependencies,
       runTestFiles: (testFiles, isolation, nodeArgs) => {
         runNodeTestFiles(
           testFiles,
@@ -209,15 +298,15 @@ export function runSuite(options: SuiteRunnerOptions): void {
             setExitCode: (code) => {
               process.exitCode = code;
             }
-          }
+          },
+          reporter,
+          concurrency
         );
       },
-      resolvePath: (file) => path.resolve(file),
       setExitCode: (code) => {
         process.exitCode = code;
       },
-      toProjectPath,
-      warn: (message) => console.warn(message)
+      warn
     }
   );
 }

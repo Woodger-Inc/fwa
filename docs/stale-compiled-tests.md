@@ -1,7 +1,8 @@
 # Stale Compiled Tests
 
 During suite preparation, `fwa` checks that every discovered compiled test has
-a matching source TypeScript test and is not older than that source.
+a [matching source test](typescript-config.md#expected-layout) and is not
+older than that source.
 
 This blocks orphaned compiled tests and catches the common case where a source
 test changed after its compiled output was written. The check is based on file
@@ -47,11 +48,12 @@ execution returns `status: 'empty'` and `exitCode: 1` without changing
 
 For safety, pruning requires `outDir` to be a dedicated directory inside the
 selected project root. It is rejected when `outDir` is the project root,
-resolves outside it, or is a symlink to an external directory.
+resolves outside it, or equals or contains `rootDir`. These checks follow
+symlinks. A dedicated output directory under `rootDir` is allowed.
 
-The full test list is validated before deletion. If another compiled test is
-outdated, pruning does not remove any files and the run fails with the rebuild
-diagnostic.
+The full selection is validated before deletion. An outdated test or a
+missing output detected by [strict mode](typescript-config.md#strict-mode)
+blocks all deletions. Run `fwa --prune --dry-run` to preview the changes.
 
 ## Source Test Is Newer
 

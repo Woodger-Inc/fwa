@@ -1,6 +1,20 @@
-import { defaultRunnerConfig } from '../config';
-import type { TestIsolation } from '../config.types';
-import type { SuiteRunnerOptions } from '../application/run-suite';
+/**
+ * Interprets CLI arguments and formats previews and diagnostics.
+ * The entrypoint supplies process I/O and delegates project access to the suite bootstrap.
+ */
+
+import {
+  defaultRunnerConfig,
+  isSuiteReporter,
+  isTestIsolation,
+  isValidConcurrency
+} from '../config';
+import type {
+  SuitePreparationOptions,
+  SuitePreview,
+  SuiteRunnerOptions
+} from '../application/run-suite';
+import { toProjectPath } from '../infrastructure/project-path';
 
 /**
  * CLI input normalized by bin.ts before command parsing.
@@ -16,12 +30,14 @@ type RunCliOptions = {
  */
 type RunCliDependencies = {
   readVersion(): string;
+  previewSuite(options: SuitePreparationOptions): SuitePreview;
   runSuite(options: SuiteRunnerOptions): void;
   setExitCode(code: number): void;
   writeStderr(message: string): void;
   writeStdout(message: string): void;
 };
 
+/** Describe standalone commands and options up to the Node argument boundary. */
 function renderHelp(): string {
   return [
     'Usage: fwa [project-root] [options]',
@@ -29,6 +45,13 @@ function renderHelp(): string {
     'Options:',
     '  -p, --project <path>     TypeScript config file or directory.',
     '  --prune                  Prune stale compiled tests without source.',
+    '  --strict                 Check for missing compiled tests.',
+    '  --filter <text>          Select test paths containing text.',
+    '  --exclude <text>         Exclude test paths containing text.',
+    '  --list                   List selected files without running or pruning.',
+    '  --dry-run                Preview validation and pruning without changes.',
+    '  --concurrency <n>        Limit parallel test processes. Default: auto.',
+    '  --reporter <name>        spec (default), tap, junit, or json.',
     `  -i, --isolation <mode>   Test isolation: process or none. Default: ${defaultRunnerConfig.nodeTest.defaultIsolation}.`,
     '  --node-args <args...>    Pass remaining args to Node test processes.',
     '  -h, --help               Show help.',
@@ -37,10 +60,7 @@ function renderHelp(): string {
   ].join('\n');
 }
 
-function isTestIsolation(value: string): value is TestIsolation {
-  return value === 'process' || value === 'none';
-}
-
+/** Keep CLI diagnostics readable even when a dependency throws a non-Error value. */
 function formatThrownError(error: unknown): string {
   if (error instanceof Error) {
     return error.message;
@@ -49,32 +69,197 @@ function formatThrownError(error: unknown): string {
   return String(error);
 }
 
-function runSuiteWithErrorHandling(
-  suiteOptions: SuiteRunnerOptions,
+type PreviewMode = '--list' | '--dry-run';
+
+/** Keep lists machine-readable by sending their diagnostics to stderr. */
+function reportPreview(
+  preview: SuitePreview,
+  mode: PreviewMode,
   dependencies: RunCliDependencies
 ): void {
-  try {
-    dependencies.runSuite(suiteOptions);
-  } catch (error) {
-    dependencies.writeStderr(`${formatThrownError(error)}\n`);
-    dependencies.setExitCode(1);
+  const relative = (file: string): string => toProjectPath(file, preview.projectDir);
+  const details: string[] = [];
+
+  if (mode === '--list') {
+    for (const file of preview.testFiles) {
+      dependencies.writeStdout(`${relative(file)}\n`);
+    }
   }
+  else {
+    for (const file of preview.runnableFiles) {
+      details.push(`Ready: ${relative(file)}`);
+    }
+  }
+
+  for (const file of preview.orphanFiles) {
+    const action = preview.filesToPrune.length ? 'Would prune' : 'Missing source';
+    details.push(`${action}: ${relative(file)}`);
+  }
+
+  for (const { compiled, source } of preview.outdatedFiles) {
+    details.push(`Outdated: ${relative(compiled)} (source: ${relative(source)})`);
+  }
+
+  for (const { compiled, source } of preview.missingFiles) {
+    details.push(`Missing compiled test: ${relative(compiled)} (source: ${relative(source)})`);
+  }
+
+  if (!preview.runnableFiles.length) {
+    details.push('No runnable tests found.');
+  }
+
+  if (details.length) {
+    const message = `${details.join('\n')}\n`;
+
+    if (mode === '--list') {
+      dependencies.writeStderr(message);
+    }
+    else {
+      dependencies.writeStdout(message);
+    }
+  }
+
+  dependencies.setExitCode(preview.exitCode);
 }
 
-export function runCli(
-  options: RunCliOptions,
-  dependencies: RunCliDependencies
-): void {
-  // No arguments means the runner uses the current process directory,
-  // which is passed from bin.ts as an explicit dependency.
-  if (options.args.length === 0) {
-    runSuiteWithErrorHandling({
-      projectDir: options.defaultProjectDir,
-      runnerFile: options.runnerFile
-    }, dependencies);
-    return;
+/** Separate runner options from the flags forwarded unchanged to Node.js. */
+function parseSuiteArgs(options: RunCliOptions): {
+  suite: SuiteRunnerOptions;
+  preview: PreviewMode | undefined;
+} {
+  const suite: SuiteRunnerOptions = {
+    projectDir: options.defaultProjectDir,
+    runnerFile: options.runnerFile
+  };
+
+  const seen = new Set<string>();
+  const roots: string[] = [];
+  let preview: PreviewMode | undefined;
+
+  const boundary = options.args.indexOf('--node-args');
+  const args = boundary === -1 ? options.args : options.args.slice(0, boundary);
+
+  if (args.includes('--help') || args.includes('-h')) {
+    throw new Error('Help option cannot be combined with other arguments.');
   }
 
+  if (args.includes('--version') || args.includes('-v')) {
+    throw new Error('Version option cannot be combined with other arguments.');
+  }
+
+  const tokens = args.values();
+
+  /** Consume one value without swallowing a subsequent option. */
+  function readValue(flag: string): string {
+    const value = tokens.next().value;
+
+    if (!value?.trim() || value.startsWith('-')) {
+      throw new Error(`Option ${flag} expects a value.`);
+    }
+
+    return value;
+  }
+
+  for (const arg of tokens) {
+    if (!arg.startsWith('-')) {
+      roots.push(arg);
+      continue;
+    }
+
+    const flag = arg === '-p' ? '--project' : arg === '-i' ? '--isolation' : arg;
+
+    if (seen.has(flag)) {
+      throw new Error(`Option ${flag} cannot be specified more than once.`);
+    }
+
+    seen.add(flag);
+
+    switch (flag) {
+      case '--project':
+        suite.tsConfigPath = readValue(flag);
+        break;
+      case '--prune':
+        suite.prune = true;
+        break;
+      case '--strict':
+        suite.strict = true;
+        break;
+      case '--filter':
+        suite.filter = readValue(flag);
+        break;
+      case '--exclude':
+        suite.exclude = readValue(flag);
+        break;
+      case '--concurrency': {
+        const value = readValue(flag);
+
+        if (!/^\d+$/.test(value) || !isValidConcurrency(Number(value))) {
+          throw new Error('Option --concurrency expects an integer between 1 and 4294967295.');
+        }
+
+        suite.concurrency = Number(value);
+        break;
+      }
+      case '--reporter': {
+        const value = readValue(flag);
+
+        if (!isSuiteReporter(value)) {
+          throw new Error('Option --reporter expects "spec", "tap", "junit" or "json".');
+        }
+
+        suite.reporter = value;
+        break;
+      }
+      case '--list':
+      case '--dry-run':
+        if (preview !== undefined) {
+          throw new Error('Options --list and --dry-run cannot be combined.');
+        }
+
+        preview = flag;
+        break;
+      case '--isolation': {
+        const value = readValue(flag);
+
+        if (!isTestIsolation(value)) {
+          throw new Error('Option --isolation expects "process" or "none".');
+        }
+
+        suite.isolation = value;
+        break;
+      }
+      default:
+        throw new Error(`Unknown option: ${arg}`);
+    }
+  }
+
+  if (boundary !== -1) {
+    suite.nodeArgs = options.args.slice(boundary + 1);
+
+    if (!suite.nodeArgs.length) {
+      throw new Error('Option --node-args expects at least one value.');
+    }
+
+    if (suite.isolation === 'none') {
+      throw new Error('Option --node-args cannot be used with isolation "none".');
+    }
+  }
+
+  if (roots.length > 1) {
+    throw new Error(`Unexpected arguments: ${roots.slice(1).join(' ')}`);
+  }
+
+  if (preview !== undefined && (suite.reporter === 'tap' || suite.reporter === 'junit')) {
+    throw new Error('Preview modes support only text or --reporter json.');
+  }
+
+  suite.projectDir = roots[0] ?? options.defaultProjectDir;
+
+  return { suite, preview };
+}
+
+/** Dispatch one command and map synchronous failures to a diagnostic and exit code. */
+export function runCli(options: RunCliOptions, dependencies: RunCliDependencies): void {
   // Help and version are informational commands. They are only accepted
   // as standalone arguments so they cannot mask invalid runner input.
   if (options.args.length === 1) {
@@ -93,152 +278,26 @@ export function runCli(
     }
   }
 
-  const nodeArgsBoundary = options.args.indexOf('--node-args');
-  const runnerArgs = nodeArgsBoundary === -1
-    ? options.args
-    : options.args.slice(0, nodeArgsBoundary);
+  try {
+    const { suite, preview } = parseSuiteArgs(options);
 
-  if (runnerArgs.includes('--help') || runnerArgs.includes('-h')) {
-    dependencies.writeStderr('Help option cannot be combined with other arguments.\n');
+    if (preview === undefined) {
+      dependencies.runSuite(suite);
+    }
+    else {
+      const result = dependencies.previewSuite(suite);
+
+      if (suite.reporter === 'json') {
+        dependencies.writeStdout(`${JSON.stringify(result)}\n`);
+        dependencies.setExitCode(result.exitCode);
+      }
+      else {
+        reportPreview(result, preview, dependencies);
+      }
+    }
+  }
+  catch (error) {
+    dependencies.writeStderr(`${formatThrownError(error)}\n`);
     dependencies.setExitCode(1);
-    return;
   }
-
-  if (runnerArgs.includes('--version') || runnerArgs.includes('-v')) {
-    dependencies.writeStderr('Version option cannot be combined with other arguments.\n');
-    dependencies.setExitCode(1);
-    return;
-  }
-
-  const projectArgs: string[] = [];
-  let tsConfigPath: string | undefined;
-  let prune: boolean | undefined;
-  let isolation: TestIsolation | undefined;
-  let nodeArgs: readonly string[] | undefined;
-
-  // Keep parsing small and strict: one positional project root, simple
-  // runner options, and a final --node-args boundary for raw Node flags.
-  for (let index = 0; index < options.args.length; index += 1) {
-    const arg = options.args[index];
-
-    if (arg === undefined) {
-      continue;
-    }
-
-    if (arg === '--project' || arg === '-p') {
-      if (tsConfigPath !== undefined) {
-        dependencies.writeStderr('Option --project cannot be specified more than once.\n');
-        dependencies.setExitCode(1);
-        return;
-      }
-
-      const value = options.args[index + 1];
-
-      // Match tsc's separate-argument form: --project <path> or -p <path>.
-      if (value === undefined || value.startsWith('-')) {
-        dependencies.writeStderr('Option --project expects a value.\n');
-        dependencies.setExitCode(1);
-        return;
-      }
-
-      tsConfigPath = value;
-      index += 1;
-      continue;
-    }
-
-    if (arg === '--prune') {
-      if (prune !== undefined) {
-        dependencies.writeStderr('Option --prune cannot be specified more than once.\n');
-        dependencies.setExitCode(1);
-        return;
-      }
-
-      prune = true;
-      continue;
-    }
-
-    if (arg === '--node-args') {
-      const values = options.args.slice(index + 1);
-
-      if (!values.length) {
-        dependencies.writeStderr('Option --node-args expects at least one value.\n');
-        dependencies.setExitCode(1);
-        return;
-      }
-
-      nodeArgs = values;
-      break;
-    }
-
-    if (arg === '--isolation' || arg === '-i') {
-      if (isolation !== undefined) {
-        dependencies.writeStderr('Option --isolation cannot be specified more than once.\n');
-        dependencies.setExitCode(1);
-        return;
-      }
-
-      const value = options.args[index + 1];
-
-      if (value === undefined || value.startsWith('-')) {
-        dependencies.writeStderr('Option --isolation expects a value.\n');
-        dependencies.setExitCode(1);
-        return;
-      }
-
-      if (!isTestIsolation(value)) {
-        dependencies.writeStderr('Option --isolation expects "process" or "none".\n');
-        dependencies.setExitCode(1);
-        return;
-      }
-
-      isolation = value;
-      index += 1;
-      continue;
-    }
-
-    if (arg.startsWith('-')) {
-      dependencies.writeStderr(`Unknown option: ${arg}\n`);
-      dependencies.setExitCode(1);
-      return;
-    }
-
-    projectArgs.push(arg);
-  }
-
-  // After options are removed, at most one positional argument can remain.
-  if (projectArgs.length > 1) {
-    dependencies.writeStderr(`Unexpected arguments: ${projectArgs.slice(1).join(' ')}\n`);
-    dependencies.setExitCode(1);
-    return;
-  }
-
-  if (isolation === 'none' && nodeArgs !== undefined) {
-    dependencies.writeStderr('Option --node-args cannot be used with isolation "none".\n');
-    dependencies.setExitCode(1);
-    return;
-  }
-
-  const projectDir = projectArgs[0] ?? options.defaultProjectDir;
-  const suiteOptions: SuiteRunnerOptions = {
-    projectDir,
-    runnerFile: options.runnerFile
-  };
-
-  if (tsConfigPath !== undefined) {
-    suiteOptions.tsConfigPath = tsConfigPath;
-  }
-
-  if (prune !== undefined) {
-    suiteOptions.prune = prune;
-  }
-
-  if (isolation !== undefined) {
-    suiteOptions.isolation = isolation;
-  }
-
-  if (nodeArgs !== undefined) {
-    suiteOptions.nodeArgs = nodeArgs;
-  }
-
-  runSuiteWithErrorHandling(suiteOptions, dependencies);
 }

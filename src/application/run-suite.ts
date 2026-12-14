@@ -1,4 +1,9 @@
-import { defaultRunnerConfig } from '../config';
+/**
+ * Defines the suite contracts and coordinates discovery, selection and preparation.
+ * Bootstrap supplies filesystem operations, execution and process status through ports.
+ */
+
+import { defaultRunnerConfig, type SuiteReporter } from '../config';
 import type { TestExtension, TestIsolation } from '../config.types';
 
 export type { TestExtension, TestIsolation } from '../config.types';
@@ -36,10 +41,7 @@ export type SuiteEvent = {
  * reporter while remaining compatible with native writable streams.
  */
 export type SuiteOutput = {
-  write(
-    chunk: Uint8Array | string,
-    callback?: (error?: Error | null) => void
-  ): boolean;
+  write(chunk: Uint8Array | string, callback?: (error?: Error | null) => void): boolean;
   on(event: 'error', listener: (error: unknown) => void): unknown;
   removeListener(event: 'error', listener: (error: unknown) => void): unknown;
 };
@@ -53,8 +55,14 @@ export type SuiteOutput = {
 export type CompiledTestCheckOptions = {
   distDir: string;
   sourceDir: string;
+  allowJs?: boolean;
   projectDir: string;
   prune: boolean;
+  /** The reverse check is enabled only for strict preparation. */
+  expectedTests?: {
+    matchesSource(file: string): boolean;
+    selectsOutput(file: string): boolean;
+  };
 
   /**
    * Optional diagnostic message output.
@@ -91,11 +99,17 @@ export type SuiteRunnerOptions = {
   runnerFile?: string;
 
   prune?: boolean;
+  /** Require compiled output for selected source tests in the project config. */
+  strict?: boolean;
+  /** Case-sensitive substrings of paths relative to outDir. Exclusion wins. */
+  filter?: string;
+  exclude?: string;
 
   /**
    * Native Node.js test runner isolation mode.
    *
    * Requires Node.js >= 22.8.0 when explicitly configured.
+   * In-process execution supports one run without cancellation.
    */
   isolation?: TestIsolation;
 
@@ -106,6 +120,11 @@ export type SuiteRunnerOptions = {
    */
   nodeArgs?: readonly string[];
 
+  /** Maximum number of test files run in parallel with process isolation. */
+  concurrency?: number;
+  /** Defaults to the native spec reporter. */
+  reporter?: SuiteReporter;
+
   log?: Log;
 };
 
@@ -114,17 +133,22 @@ export type SuiteRunnerOptions = {
  */
 export type SuitePreparationOptions = Omit<
   SuiteRunnerOptions,
-  'isolation' | 'nodeArgs'
+  'isolation' | 'nodeArgs' | 'concurrency' | 'reporter'
 >;
 
 /**
  * Options that affect native test execution but not suite preparation.
  */
 export type SuiteExecutionOptions = {
+  /** Use process isolation for repeated runs and cancellation. */
   isolation?: TestIsolation;
   nodeArgs?: readonly string[];
+  concurrency?: number;
+  /** Output is only written when a destination is supplied. */
+  reporter?: SuiteReporter;
   output?: SuiteOutput;
   onEvent?: (event: SuiteEvent) => void;
+  /** Requires process isolation. */
   signal?: AbortSignal;
 };
 
@@ -142,6 +166,18 @@ export type SuitePlan = {
   distDir: string;
   runnerFile: string;
   testFiles: readonly string[];
+};
+
+/** An inspection never starts tests or removes files. All paths are absolute. */
+export type SuitePreview = {
+  projectDir: string;
+  testFiles: readonly string[];
+  runnableFiles: readonly string[];
+  orphanFiles: readonly string[];
+  outdatedFiles: readonly { compiled: string; source: string }[];
+  missingFiles: readonly { compiled: string; source: string }[];
+  filesToPrune: readonly string[];
+  exitCode: 0 | 1;
 };
 
 /**
@@ -172,6 +208,9 @@ export type SuiteRunResult = {
  * Fully resolved suite options used by the application use case.
  */
 export type ResolvedSuiteRunnerOptions = CompiledTestCheckOptions & {
+  matchesSource?: (file: string) => boolean;
+  filter?: string;
+  exclude?: string;
   runnerFile: string;
   isolation: TestIsolation;
   nodeArgs: readonly string[];
@@ -197,55 +236,71 @@ export type PrepareSuiteUseCaseDependencies = Pick<
 export type RunSuiteUseCaseDependencies = {
   assertDirectory(dir: string, name: string, projectDir: string): void;
   collectTestFiles(dir: string, extensions: readonly TestExtension[]): string[];
-  checkCompiledTests(
-    testFiles: string[],
-    options: CompiledTestCheckOptions
-  ): string[];
-  runTestFiles(
-    testFiles: string[],
-    isolation: TestIsolation,
-    nodeArgs: readonly string[]
-  ): void;
+  checkCompiledTests(testFiles: string[], options: CompiledTestCheckOptions): string[];
+  runTestFiles(testFiles: string[], isolation: TestIsolation, nodeArgs: readonly string[]): void;
   resolvePath(file: string): string;
   setExitCode(code: number): void;
   toProjectPath(file: string, projectDir: string): string;
   warn(message: string): void;
 };
 
-/**
- * Resolves directories, discovers compiled tests, and validates stale output.
- *
- * The preparation step deliberately does not run tests or set an exit code.
- */
+/** Use the same selection for discovery, expected outputs and pruning. */
+export function discoverSuiteFiles(
+  options: ResolvedSuiteRunnerOptions,
+  dependencies: Omit<PrepareSuiteUseCaseDependencies, 'checkCompiledTests'>
+): { files: string[]; checkOptions: CompiledTestCheckOptions } {
+  dependencies.assertDirectory(options.distDir, 'distDir', options.projectDir);
+  dependencies.assertDirectory(options.sourceDir, 'sourceDir', options.projectDir);
+
+  const runner = dependencies.resolvePath(options.runnerFile);
+
+  /** Apply the same runner exclusion and path filters to existing and expected outputs. */
+  const selectsOutput = (file: string): boolean => {
+    if (dependencies.resolvePath(file) === runner) {
+      return false;
+    }
+
+    if (options.filter === undefined && options.exclude === undefined) {
+      return true;
+    }
+
+    const relative = dependencies.toProjectPath(file, options.distDir);
+
+    return (options.filter === undefined || relative.includes(options.filter))
+      && (options.exclude === undefined || !relative.includes(options.exclude));
+  };
+
+  const checkOptions: CompiledTestCheckOptions = {
+    distDir: options.distDir,
+    sourceDir: options.sourceDir,
+    allowJs: options.allowJs ?? false,
+    projectDir: options.projectDir,
+    prune: options.prune,
+    log: options.log ?? dependencies.warn
+  };
+
+  if (options.matchesSource !== undefined) {
+    checkOptions.expectedTests = { matchesSource: options.matchesSource, selectsOutput };
+  }
+
+  const files = dependencies.collectTestFiles(
+    options.distDir,
+    defaultRunnerConfig.testFileExtensions.map(({ compiled }) => compiled)
+  ).filter(selectsOutput);
+
+  return { files, checkOptions };
+}
+
+/** Prepare a validated plan without running tests or setting an exit code. */
 export function prepareSuiteUseCase(
   options: ResolvedSuiteRunnerOptions,
   dependencies: PrepareSuiteUseCaseDependencies
 ): SuitePlan {
-  const log = options.log ?? dependencies.warn;
-  const checkOptions: CompiledTestCheckOptions = {
-    distDir: options.distDir,
-    sourceDir: options.sourceDir,
-    projectDir: options.projectDir,
-    prune: options.prune,
-    log
-  };
-
-  dependencies.assertDirectory(options.distDir, 'distDir', options.projectDir);
-  dependencies.assertDirectory(options.sourceDir, 'sourceDir', options.projectDir);
-
-  const testFiles = dependencies.checkCompiledTests(
-    dependencies
-      .collectTestFiles(
-        options.distDir,
-        defaultRunnerConfig.testFileExtensions.map(({ compiled }) => compiled)
-      )
-      .filter((file) => (
-        dependencies.resolvePath(file) !== dependencies.resolvePath(options.runnerFile)
-      )),
-    checkOptions
-  );
+  const { files, checkOptions } = discoverSuiteFiles(options, dependencies);
+  const testFiles = dependencies.checkCompiledTests(files, checkOptions);
 
   if (!testFiles.length) {
+    const log = options.log ?? dependencies.warn;
     log(
       `No test files found in ${dependencies.toProjectPath(options.distDir, options.projectDir) || '.'}`
     );

@@ -1,6 +1,11 @@
+/**
+ * Validates project JSONC and resolves inherited runner settings through get-tsconfig.
+ * Directory resolution belongs to the caller. The project compiler checks unrelated options.
+ */
+
 import fs from 'node:fs';
 import path from 'node:path';
-import { parseTsconfig } from 'get-tsconfig';
+import { parseTsconfig, type TsConfigJsonResolved } from 'get-tsconfig';
 import {
   parse as parseJsonConfig,
   type ParseError,
@@ -9,13 +14,6 @@ import {
 
 import { toProjectPath } from './project-path';
 
-type RunnerTsConfig = {
-  compilerOptions?: {
-    rootDir?: string;
-    outDir?: string;
-  };
-};
-
 const readFileCacheKeyPrefix = 'readFileSync:';
 const readFileCacheKeySuffix = ':utf8';
 const directoryOptionNames = [
@@ -23,20 +21,19 @@ const directoryOptionNames = [
   'outDir'
 ] as const;
 
+/** Exclude arrays and null before reading configuration properties. */
 function isJsonObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function invalidConfigError(
-  configFile: string,
-  projectDir: string,
-  detail: string
-): Error {
+/** Attribute validation errors to the selected or inherited file. */
+function invalidConfigError(configFile: string, projectDir: string, detail: string): Error {
   return new Error(
     `Invalid TypeScript config ${toProjectPath(configFile, projectDir)}: ${detail}`
   );
 }
 
+/** Parse JSONC and preserve offsets in files with a byte order mark. */
 function parseJsonConfigObject(
   contents: string,
   configFile: string,
@@ -51,6 +48,7 @@ function parseJsonConfigObject(
       allowTrailingComma: true
     }
   );
+
   const parseError = parseErrors[0];
 
   if (parseError !== undefined) {
@@ -70,10 +68,12 @@ function parseJsonConfigObject(
   return config;
 }
 
+/** Retain only the options needed for discovery and source matching. */
 function sanitizeTsConfig(
   config: Record<string, unknown>,
   configFile: string,
-  projectDir: string
+  projectDir: string,
+  strict: boolean
 ): string {
   const extendedConfig = config['extends'];
   const isExtendsList = Array.isArray(extendedConfig)
@@ -103,6 +103,22 @@ function sanitizeTsConfig(
 
   const sanitizedCompilerOptions: Record<string, unknown> = {};
 
+  for (const optionName of ['allowJs', 'checkJs']) {
+    const value = compilerOptions?.[optionName];
+
+    if (value !== undefined && typeof value !== 'boolean') {
+      throw invalidConfigError(
+        configFile,
+        projectDir,
+        `compilerOptions.${optionName} must be a boolean`
+      );
+    }
+
+    if (value !== undefined) {
+      sanitizedCompilerOptions[optionName] = value;
+    }
+  }
+
   for (const optionName of directoryOptionNames) {
     const optionValue = compilerOptions?.[optionName];
 
@@ -123,6 +139,22 @@ function sanitizeTsConfig(
     compilerOptions: sanitizedCompilerOptions
   };
 
+  if (strict) {
+    for (const name of ['files', 'include', 'exclude']) {
+      const entries = config[name];
+
+      if (entries === undefined) {
+        continue;
+      }
+
+      if (!Array.isArray(entries) || !entries.every((entry) => typeof entry === 'string')) {
+        throw invalidConfigError(configFile, projectDir, `${name} must be an array of strings`);
+      }
+
+      sanitizedConfig[name] = entries;
+    }
+  }
+
   if (extendedConfig !== undefined) {
     sanitizedConfig['extends'] = extendedConfig;
   }
@@ -130,6 +162,7 @@ function sanitizeTsConfig(
   return JSON.stringify(sanitizedConfig);
 }
 
+/** Recognize UTF-8 file reads in the pinned resolver cache format. */
 function configFileFromCacheKey(key: string): string | undefined {
   if (
     !key.startsWith(readFileCacheKeyPrefix)
@@ -157,9 +190,11 @@ class RunnerTsConfigCache extends Map<string, string> {
   private validationError: Error | undefined = undefined;
   private readonly resolvedSelectedConfigFile: string;
 
+  /** Seed the cache with validated content before resolving inherited paths. */
   public constructor(
     selectedConfigFile: string,
-    private readonly projectDir: string
+    private readonly projectDir: string,
+    private readonly strict: boolean
   ) {
     super();
 
@@ -176,10 +211,11 @@ class RunnerTsConfigCache extends Map<string, string> {
       `${readFileCacheKeyPrefix}${
         this.resolvedSelectedConfigFile
       }${readFileCacheKeySuffix}`,
-      sanitizeTsConfig(config, this.resolvedSelectedConfigFile, projectDir)
+      sanitizeTsConfig(config, this.resolvedSelectedConfigFile, projectDir, strict)
     );
   }
 
+  /** Intercept inherited files and retry resolution with validated cache entries. */
   public override set(key: string, value: string): this {
     const configFile = configFileFromCacheKey(key);
 
@@ -194,12 +230,13 @@ class RunnerTsConfigCache extends Map<string, string> {
         || path.basename(configFile) !== 'package.json'
       );
       const cachedContents = isRunnerConfig
-        ? sanitizeTsConfig(config, configFile, this.projectDir)
+        ? sanitizeTsConfig(config, configFile, this.projectDir, this.strict)
         : JSON.stringify(config);
 
       super.set(key, cachedContents);
       this.retryRequired = true;
-    } catch (error) {
+    }
+    catch (error) {
       if (error instanceof Error) {
         this.validationError = error;
       }
@@ -211,6 +248,7 @@ class RunnerTsConfigCache extends Map<string, string> {
     throw new Error('Retry TypeScript config resolution');
   }
 
+  /** Consume the retry request so unrelated resolver errors propagate. */
   public takeRetryRequired(): boolean {
     const retryRequired = this.retryRequired;
 
@@ -219,21 +257,25 @@ class RunnerTsConfigCache extends Map<string, string> {
     return retryRequired;
   }
 
+  /** Recover validation failures that the resolver may wrap or suppress. */
   public getValidationError(): Error | undefined {
     return this.validationError;
   }
 }
 
+/** Retry only when a new validated file has entered the resolver cache. */
 export function parseRunnerTsConfig(
   configFile: string,
-  projectDir: string
-): RunnerTsConfig {
-  const cache = new RunnerTsConfigCache(configFile, projectDir);
+  projectDir: string,
+  strict = false
+): TsConfigJsonResolved {
+  const cache = new RunnerTsConfigCache(configFile, projectDir, strict);
 
   for (;;) {
     try {
       return parseTsconfig(configFile, cache);
-    } catch (error) {
+    }
+    catch (error) {
       const validationError = cache.getValidationError();
 
       if (validationError !== undefined) {

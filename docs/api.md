@@ -44,10 +44,10 @@ if (result.status === 'failed') {
 `prepareSuite` resolves the TypeScript project, discovers compiled tests, and
 checks stale output without starting tests or changing `process.exitCode`. It
 returns a `SuitePlan` containing the resolved directories and test-file list.
-Preparation options cover project resolution, pruning, runner exclusion, and
-diagnostic logging. Execution options such as `isolation` and `nodeArgs` belong
-to `runPreparedSuite`; they are intentionally not accepted by `prepareSuite` or
-stored in the plan.
+Preparation options cover project resolution, selection, validation, pruning,
+runner exclusion, and logging. Execution options such as `isolation`,
+`nodeArgs`, `concurrency`, and `reporter` belong to `runPreparedSuite` and
+stay outside the plan.
 
 `runPreparedSuite` executes the recorded file paths without finding tests again
 or rechecking source existence and freshness. The plan does not snapshot file
@@ -82,7 +82,9 @@ to complete but does not end the stream.
 `output` accepts any writable destination matching the exported `SuiteOutput`
 type. Standard Node.js writable streams such as `process.stdout` are compatible.
 
-Cancel an in-progress run with an `AbortSignal`:
+Cancel an in-progress run with an `AbortSignal` using the default process
+isolation. With `isolation: 'none'`, supplying a signal rejects the promise
+before test execution because the native runner can ignore cancellation.
 
 ```ts
 const controller = new AbortController();
@@ -102,9 +104,69 @@ resolves with `status: 'failed'`, `exitCode: 1`, and cancelled-test counts. It
 does not reject solely because the signal was aborted. Native runner or stream
 errors still reject the promise.
 
-The four functions shown above and the exported TypeScript types from the
-package root are the public API. Internal files under `dist` are
-implementation details.
+## Selection and preview
+
+```ts
+import { previewSuite } from 'fwa';
+
+const preview = previewSuite({
+  projectDir: process.cwd(),
+  strict: true,
+  filter: 'services/payment',
+  exclude: 'integration',
+  prune: true
+});
+
+console.info(preview.missingFiles, preview.filesToPrune);
+```
+
+`previewSuite` accepts the same preparation options as `prepareSuite`. It
+never deletes files, runs tests, logs diagnostics, or changes the exit code.
+Configuration and directory errors still throw. Its `SuitePreview` result
+uses absolute paths and contains the following fields.
+
+| Field | Meaning |
+| --- | --- |
+| `projectDir` | Selected project root |
+| `testFiles` | All selected compiled files |
+| `runnableFiles` | Files with a current matching source |
+| `orphanFiles` | Compiled files without a source |
+| `outdatedFiles`, `missingFiles` | Pairs of `compiled` and `source` paths |
+| `filesToPrune` | Planned deletions when pruning is requested and safe |
+| `exitCode` | 1 for blocked or empty selections, 0 otherwise |
+
+Use `prepareSuite` to create an executable plan after reviewing the preview.
+`filter` and `exclude` select literal, case-sensitive substrings of compiled
+paths relative to `outDir`. Exclusion takes priority. The same selection
+applies to validation and pruning. Set [`strict`](typescript-config.md#strict-mode)
+to check for missing outputs. These options also work with `runSuite` and
+`runSuiteAsync`.
+
+## Execution output
+
+```ts
+import { runSuiteAsync } from 'fwa';
+
+const result = await runSuiteAsync({
+  projectDir: process.cwd(),
+  strict: true,
+  concurrency: 4,
+  reporter: 'json',
+  output: process.stdout
+});
+```
+
+`runSuite`, `runSuiteAsync`, and `runPreparedSuite` accept `concurrency` and
+`reporter`. A positive integer sets the native concurrency limit. With
+process isolation, `1` runs test files sequentially. Omitting the option
+keeps automatic concurrency.
+
+The exported `SuiteReporter` type accepts `'spec'` (default), `'tap'`,
+`'junit'`, and `'json'`. The first three use Node.js reporters. JSON emits one
+newline-terminated `SuiteRunResult` with `status`, `exitCode`, `testFiles`,
+`counts`, and `durationMs`. Use `onEvent` for individual test events.
+Asynchronous calls remain silent unless you provide `output`, even when
+you select a reporter. The returned result is independent of the format.
 
 ## TypeScript Project Config
 
@@ -128,7 +190,9 @@ constrain the consuming project's `typescript` package.
 
 ## Pruning
 
-Use `prune` to remove compiled tests whose source files no longer exist:
+Set `prune` to the boolean `true` to remove compiled tests whose source files
+no longer exist. JavaScript callers must convert string settings explicitly.
+For example, passing the string `"false"` raises a type error before pruning.
 
 ```ts
 import { runSuite } from 'fwa';
@@ -178,7 +242,8 @@ payload. With process isolation, Node.js versions that provide native summary
 events can emit a per-file summary followed by a cumulative summary. On
 supported runtimes without native summary events, `fwa` emits one compatible
 cumulative summary when execution ends and measures the elapsed duration
-itself. An exception thrown by `onEvent` rejects the suite promise.
+itself. A malformed native test result or summary rejects the suite promise,
+as does an exception thrown by `onEvent`.
 
 ## Runner File Exclusion
 
@@ -216,6 +281,12 @@ runSuite({
 
 The `isolation` option requires Node.js `>=22.8.0` when explicitly configured.
 
+Use `none` for a single run in a short-lived process. Node.js can wait for
+other active handles before completing the test stream. The native harness
+and loaded test modules persist, so a second or concurrent in-process run
+throws in `runSuite` or rejects in the asynchronous API. Use `process` for
+repeated runs, long-lived callers, or cancellation.
+
 Pass Node.js flags to isolated test child processes:
 
 ```ts
@@ -232,6 +303,12 @@ runSuite({
 
 A non-empty `nodeArgs` array requires Node.js `>=22.10.0` and cannot be used with
 `isolation: 'none'`. An empty array behaves like an omitted option.
+
+Use [runtime flags](usage.md#common-commands) that leave the test entrypoint intact.
+Pass option values as `--flag=value`. Modes such as
+`--check`, `--version`, `--eval`, and `--print` are rejected. With process
+isolation, invoke the API from a script file. Node.js can otherwise pass
+the inline code from `node -e` or `node -p` to each test process.
 
 ## Errors And Exit Code
 
