@@ -44,8 +44,8 @@ if (result.status === 'failed') {
 `prepareSuite` resolves the TypeScript project, discovers compiled tests, and
 checks stale output without starting tests or changing `process.exitCode`. It
 returns a `SuitePlan` containing the resolved directories and test-file list.
-Preparation options cover project resolution, pruning, runner exclusion, and
-diagnostic logging. Execution options such as `isolation` and `nodeArgs` belong
+Preparation options cover project resolution, selection, validation, pruning,
+runner exclusion, and logging. Execution options such as `isolation` and `nodeArgs` belong
 to `runPreparedSuite`; they are intentionally not accepted by `prepareSuite` or
 stored in the plan.
 
@@ -104,9 +104,43 @@ resolves with `status: 'failed'`, `exitCode: 1`, and cancelled-test counts. It
 does not reject solely because the signal was aborted. Native runner or stream
 errors still reject the promise.
 
-The four functions shown above and the exported TypeScript types from the
-package root are the public API. Internal files under `dist` are
-implementation details.
+## Selection and preview
+
+```ts
+import { previewSuite } from 'fwa';
+
+const preview = previewSuite({
+  projectDir: process.cwd(),
+  strict: true,
+  filter: 'services/payment',
+  exclude: 'integration',
+  prune: true
+});
+
+console.info(preview.missingFiles, preview.filesToPrune);
+```
+
+`previewSuite` accepts the same preparation options as `prepareSuite`. It
+never deletes files, runs tests, logs diagnostics, or changes the exit code.
+Configuration and directory errors still throw. Its `SuitePreview` result
+uses absolute paths and contains the following fields.
+
+| Field | Meaning |
+| --- | --- |
+| `projectDir` | Selected project root |
+| `testFiles` | All selected compiled files |
+| `runnableFiles` | Files with a current matching source |
+| `orphanFiles` | Compiled files without a source |
+| `outdatedFiles`, `missingFiles` | Pairs of `compiled` and `source` paths |
+| `filesToPrune` | Planned deletions when pruning is requested and safe |
+| `exitCode` | 1 for blocked or empty selections, 0 otherwise |
+
+Use `prepareSuite` to create an executable plan after reviewing the preview.
+`filter` and `exclude` select literal, case-sensitive substrings of compiled
+paths relative to `outDir`. Exclusion takes priority. The same selection
+applies to validation and pruning. Set [`strict`](typescript-config.md#strict-mode)
+to check for missing outputs. These options also work with `runSuite` and
+`runSuiteAsync`.
 
 ## TypeScript Project Config
 

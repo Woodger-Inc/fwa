@@ -5,6 +5,7 @@ import type {
   SuiteExecutionOptions,
   SuitePlan,
   SuitePreparationOptions,
+  SuitePreview,
   SuiteRunResult,
   SuiteRunnerOptions
 } from './application/run-suite';
@@ -17,6 +18,7 @@ export type {
   SuiteOutput,
   SuitePlan,
   SuitePreparationOptions,
+  SuitePreview,
   SuiteRunResult,
   SuiteRunnerOptions,
   SuiteTestCounts
@@ -42,6 +44,10 @@ export function runSuite(options: SuiteRunnerOptions): void {
 
 export function prepareSuite(options: SuitePreparationOptions): SuitePlan {
   return loadSuiteModule().prepareSuite(options);
+}
+
+export function previewSuite(options: SuitePreparationOptions): SuitePreview {
+  return loadSuiteModule().previewSuite(options);
 }
 
 export function runPreparedSuite(

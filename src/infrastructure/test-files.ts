@@ -2,29 +2,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import type {
-  CompiledTestCheckOptions
+  CompiledTestCheckOptions,
+  SuitePreview
 } from '../application/run-suite';
 import { defaultRunnerConfig } from '../config';
-import type { TestExtension } from '../config.types';
+import type { TestExtension, TestFileExtensionPair } from '../config.types';
 import { toProjectPath } from './project-path';
 
-/**
- * Description of a compiled test that is older than its source TS file.
- *
- * Both paths are stored in project-relative format so the error message
- * is identical in local environments, containers, and CI.
- */
-type OutdatedCompiledTest = {
-  /**
-   * Path to the outdated compiled JS test relative to the project root.
-   */
-  compiled: string;
-
-  /**
-   * Path to the source TS test relative to the project root.
-   */
-  source: string;
-};
+type TestFilePair = { compiled: string; source: string };
 
 function compareDeterministically(left: string, right: string): number {
   // Relational comparison has a fixed code-unit order, while localeCompare
@@ -70,7 +55,8 @@ export function collectTestFiles(
 function collectTestFilesByExtension(
   dir: string,
   extensions: readonly TestExtension[],
-  files: string[]
+  files: string[],
+  skipDirectory?: (directory: string) => boolean
 ): void {
   const directoryStack: Array<{
     directory: string;
@@ -105,6 +91,10 @@ function collectTestFilesByExtension(
     const fullPath = path.join(currentDirectory.directory, entry.name);
 
     if (entry.isDirectory()) {
+      if (skipDirectory?.(fullPath)) {
+        continue;
+      }
+
       directoryStack.push({
         directory: fullPath,
         entries: fs
@@ -122,6 +112,12 @@ function collectTestFilesByExtension(
       files.push(fullPath);
     }
   }
+}
+
+function enabledSources(mapping: TestFileExtensionPair, allowJs = false): readonly TestExtension[] {
+  return allowJs ? mapping.sources : mapping.sources.filter((source) => (
+    source !== mapping.compiled && !source.endsWith('.jsx')
+  ));
 }
 
 /**
@@ -143,11 +139,7 @@ function findSourceTest(
 
   const stem = relative.slice(0, -mapping.compiled.length);
 
-  for (const extension of mapping.sources) {
-    if (!options.allowJs && (extension === mapping.compiled || extension.endsWith('.jsx'))) {
-      continue;
-    }
-
+  for (const extension of enabledSources(mapping, options.allowJs)) {
     const file = path.join(options.sourceDir, stem + extension);
     const stat = fs.statSync(file, { throwIfNoEntry: false });
 
@@ -232,101 +224,162 @@ export function assertDirectory(dir: string, name: string, projectDir: string): 
 }
 
 /**
- * Checks compiled tests before execution.
- *
- * Compiled tests without source are pruned only when prune is enabled.
- * Otherwise the run fails before stale JavaScript can be executed.
- * Pruning is limited to a dedicated output directory inside the project and
- * starts only after every remaining compiled test passes validation.
- *
- * Additionally checks that an existing compiled test is not older than its source test.
- * This protects against a false-positive run of old compiled JS tests after
- * the corresponding source TS tests were changed or deleted.
+ * Strict mode checks the configured source tree against the same selected
+ * output paths as normal discovery. Never treat emitted JS as a new input.
  */
-export function checkCompiledTests(
+function findMissingTests(
   testFiles: string[],
   options: CompiledTestCheckOptions
-): string[] {
+): TestFilePair[] {
+  const expected = options.expectedTests;
+
+  if (expected === undefined) {
+    return [];
+  }
+
+  const sources: string[] = [];
+  const mappings = defaultRunnerConfig.testFileExtensions.flatMap((mapping) => (
+    enabledSources(mapping, options.allowJs).map((source) => ({ source, compiled: mapping.compiled }))
+  ));
+  const extensions = mappings.map(({ source }) => source);
+  const realDist = fs.realpathSync(options.distDir);
+  const distInSource = path.resolve(
+    options.sourceDir,
+    path.relative(fs.realpathSync(options.sourceDir), realDist)
+  );
+
+  collectTestFilesByExtension(options.sourceDir, extensions, sources, (directory) => (
+    directory === distInSource || ['node_modules', '.git'].includes(path.basename(directory))
+  ));
+
+  const discovered = new Set(testFiles);
+  const missing: TestFilePair[] = [];
+
+  for (const source of sources) {
+    if (!expected.matchesSource(source)) {
+      continue;
+    }
+
+    const relative = path.relative(options.sourceDir, source);
+    const mapping = mappings.find((entry) => relative.endsWith(entry.source));
+
+    if (mapping === undefined) {
+      continue;
+    }
+
+    const compiled = path.join(
+      options.distDir,
+      relative.slice(0, -mapping.source.length) + mapping.compiled
+    );
+
+    if (expected.selectsOutput(compiled) && !discovered.has(compiled)) {
+      missing.push({ source, compiled });
+    }
+  }
+
+  return missing;
+}
+
+/** Collect every diagnostic before deciding whether pruning is safe. */
+export function inspectCompiledTests(
+  testFiles: string[],
+  options: CompiledTestCheckOptions
+): SuitePreview {
   if (options.prune) {
     assertPruneDirectory(options);
   }
 
   const runnableFiles: string[] = [];
-  const filesToPrune: { file: string; projectPath: string }[] = [];
   const orphanFiles: string[] = [];
-  const outdatedFiles: OutdatedCompiledTest[] = [];
-  const log = options.log ?? ((message: string) => console.warn(message));
+  const outdatedFiles: TestFilePair[] = [];
 
   for (const file of testFiles) {
     const compiledStat = fs.statSync(file);
     const source = findSourceTest(file, options);
 
     if (source === undefined) {
-      const projectPath = toProjectPath(file, options.projectDir);
-
-      if (options.prune) {
-        filesToPrune.push({
-          file,
-          projectPath
-        });
-        continue;
-      }
-
-      orphanFiles.push(projectPath);
-      continue;
-    }
-
-    runnableFiles.push(file);
-
-    if (source.stat.mtimeMs > compiledStat.mtimeMs) {
-      outdatedFiles.push({
-        compiled: toProjectPath(file, options.projectDir),
-        source: toProjectPath(source.file, options.projectDir)
-      });
+      orphanFiles.push(file);
+    } else if (source.stat.mtimeMs > compiledStat.mtimeMs) {
+      outdatedFiles.push({ compiled: file, source: source.file });
+    } else {
+      runnableFiles.push(file);
     }
   }
 
-  if (orphanFiles.length) {
-    throw new Error(
-      [
-        'Stale compiled tests without source found.',
-        '',
-        'Run with --prune to remove them:',
-        ...orphanFiles
-          .sort(compareDeterministically)
-          .map((file) => `- ${file}`)
-      ].join('\n')
-    );
+  const missingFiles = findMissingTests(testFiles, options);
+  const blocked = missingFiles.length > 0 || outdatedFiles.length > 0
+    || (!options.prune && orphanFiles.length > 0);
+
+  return {
+    projectDir: options.projectDir,
+    testFiles,
+    runnableFiles,
+    orphanFiles,
+    outdatedFiles,
+    missingFiles,
+    filesToPrune: options.prune && !blocked ? orphanFiles : [],
+    exitCode: blocked || runnableFiles.length === 0 ? 1 : 0
+  };
+}
+
+function formatFilePairs(pairs: readonly TestFilePair[], projectDir: string): string {
+  return pairs
+    .map(({ compiled, source }) => (
+      `- ${toProjectPath(compiled, projectDir)} (source: ${toProjectPath(source, projectDir)})`
+    ))
+    .sort(compareDeterministically)
+    .join('\n');
+}
+
+/** Apply the validated deletion plan only during real preparation. */
+export function checkCompiledTests(
+  testFiles: string[],
+  options: CompiledTestCheckOptions
+): string[] {
+  const preview = inspectCompiledTests(testFiles, options);
+  const { projectDir, orphanFiles, outdatedFiles, missingFiles, filesToPrune } = preview;
+  const errors: string[] = [];
+
+  if (!options.prune && orphanFiles.length) {
+    errors.push([
+      'Stale compiled tests without source found.',
+      '',
+      'Run with --prune to remove them:',
+      ...orphanFiles.map((file) => `- ${toProjectPath(file, projectDir)}`).sort(compareDeterministically)
+    ].join('\n'));
   }
 
   if (outdatedFiles.length) {
-    throw new Error(
-      [
-        'Compiled tests are older than source tests.',
-        '',
-        'Rebuild before npm test:',
-        ...outdatedFiles
-          .sort((left, right) => compareDeterministically(left.compiled, right.compiled))
-          .map(({ compiled, source }) => `- ${compiled} (source: ${source})`)
-      ].join('\n')
-    );
+    errors.push([
+      'Compiled tests are older than source tests.',
+      '',
+      'Rebuild before npm test:',
+      formatFilePairs(outdatedFiles, projectDir)
+    ].join('\n'));
+  }
+
+  if (missingFiles.length) {
+    errors.push([
+      'Missing compiled tests. Rebuild before npm test:',
+      formatFilePairs(missingFiles, projectDir)
+    ].join('\n'));
+  }
+
+  if (errors.length) {
+    throw new Error(errors.join('\n\n'));
   }
 
   if (filesToPrune.length) {
-    for (const { file } of filesToPrune) {
+    for (const file of filesToPrune) {
       fs.unlinkSync(file);
     }
 
-    log(
-      [
-        'Pruned stale compiled tests without source:',
-        ...filesToPrune
-          .map(({ projectPath }) => projectPath)
-          .sort(compareDeterministically)
-          .map((file) => `- ${file}`)
-      ].join('\n')
-    );
+    const log = options.log ?? ((message: string) => console.warn(message));
+    log([
+      'Pruned stale compiled tests without source:',
+      ...filesToPrune.map((file) => `- ${toProjectPath(file, projectDir)}`).sort(compareDeterministically)
+    ].join('\n'));
   }
 
-  return runnableFiles;
+  return [...preview.runnableFiles];
 }

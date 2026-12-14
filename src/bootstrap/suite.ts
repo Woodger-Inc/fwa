@@ -3,6 +3,7 @@ import process from 'node:process';
 
 import { defaultRunnerConfig } from '../config';
 import {
+  discoverSuiteFiles,
   prepareSuiteUseCase,
   runSuiteUseCase,
   type AsyncSuiteRunnerOptions,
@@ -10,6 +11,7 @@ import {
   type SuiteExecutionOptions,
   type SuitePlan,
   type SuitePreparationOptions,
+  type SuitePreview,
   type SuiteRunResult,
   type SuiteRunnerOptions
 } from '../application/run-suite';
@@ -21,7 +23,8 @@ import {
 import {
   assertDirectory,
   checkCompiledTests,
-  collectTestFiles
+  collectTestFiles,
+  inspectCompiledTests
 } from '../infrastructure/test-files';
 import { readTsConfigDirectories } from '../infrastructure/tsconfig-directories';
 import { toProjectPath } from '../infrastructure/project-path';
@@ -37,27 +40,35 @@ export function resolveSuiteOptions(
   options: SuiteRunnerOptions
 ): ResolvedSuiteRunnerOptions {
   const projectDir = path.resolve(options.projectDir);
+  if (options.strict !== undefined && typeof options.strict !== 'boolean') {
+    throw new TypeError('strict must be a boolean.');
+  }
+
   const tsConfigDirectories = readTsConfigDirectories(
     projectDir,
-    options.tsConfigPath
+    options.tsConfigPath,
+    options.strict
   );
 
   const resolvedOptions: ResolvedSuiteRunnerOptions = {
     projectDir,
-    allowJs: tsConfigDirectories.allowJs,
-    distDir: path.resolve(
-      projectDir,
-      tsConfigDirectories.distDir
-    ),
-    sourceDir: path.resolve(
-      projectDir,
-      tsConfigDirectories.sourceDir
-    ),
+    ...tsConfigDirectories,
     runnerFile: options.runnerFile ?? __filename,
     prune: options.prune ?? defaultRunnerConfig.pruneStaleCompiledTests,
     isolation: options.isolation ?? defaultRunnerConfig.nodeTest.defaultIsolation,
     nodeArgs: options.nodeArgs ?? defaultRunnerConfig.nodeTest.defaultNodeArgs
   };
+
+  for (const name of ['filter', 'exclude'] as const) {
+    const value = options[name];
+    if (value !== undefined) {
+      if (typeof value !== 'string' || !value.trim()) {
+        throw new TypeError(`${name} must be a non-empty string.`);
+      }
+
+      resolvedOptions[name] = value.replaceAll('\\', '/');
+    }
+  }
 
   if (resolvedOptions.isolation === 'none' && resolvedOptions.nodeArgs.length > 0) {
     throw new Error('Node args cannot be used with isolation "none".');
@@ -70,22 +81,20 @@ export function resolveSuiteOptions(
   return resolvedOptions;
 }
 
-function prepareSuiteWithResolvedOptions(
-  options: ResolvedSuiteRunnerOptions
-): SuitePlan {
-  return prepareSuiteUseCase(
-    options,
-    {
-      assertDirectory,
-      collectTestFiles,
-      checkCompiledTests,
-      resolvePath: (file) => path.resolve(file),
-      toProjectPath,
-      // Library calls are quiet by default. A caller-provided `log` has
-      // already been retained in the resolved options.
-      warn: () => undefined
-    }
-  );
+const preparationDependencies = {
+  assertDirectory,
+  collectTestFiles,
+  checkCompiledTests,
+  resolvePath: (file: string) => path.resolve(file),
+  toProjectPath,
+  warn: () => undefined
+};
+
+/** Inspect without reporting, pruning, or starting the native test runner. */
+export function previewSuite(options: SuitePreparationOptions): SuitePreview {
+  const resolved = resolveSuiteOptions(options);
+  const { files, checkOptions } = discoverSuiteFiles(resolved, preparationDependencies);
+  return inspectCompiledTests(files, checkOptions);
 }
 
 /**
@@ -95,7 +104,7 @@ function prepareSuiteWithResolvedOptions(
  * process exit-code or reporter-output side effects.
  */
 export function prepareSuite(options: SuitePreparationOptions): SuitePlan {
-  return prepareSuiteWithResolvedOptions(resolveSuiteOptions(options));
+  return prepareSuiteUseCase(resolveSuiteOptions(options), preparationDependencies);
 }
 
 function createEmptySuiteResult(testFiles: readonly string[]): SuiteRunResult {
@@ -199,9 +208,7 @@ export function runSuite(options: SuiteRunnerOptions): void {
   runSuiteUseCase(
     resolveSuiteOptions(options),
     {
-      assertDirectory,
-      collectTestFiles,
-      checkCompiledTests,
+      ...preparationDependencies,
       runTestFiles: (testFiles, isolation, nodeArgs) => {
         runNodeTestFiles(
           testFiles,
@@ -216,11 +223,9 @@ export function runSuite(options: SuiteRunnerOptions): void {
           }
         );
       },
-      resolvePath: (file) => path.resolve(file),
       setExitCode: (code) => {
         process.exitCode = code;
       },
-      toProjectPath,
       warn: (message) => console.warn(message)
     }
   );

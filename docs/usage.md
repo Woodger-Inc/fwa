@@ -90,6 +90,40 @@ pruning or running tests. Use `--flag=value` for options with values. Common
 flags such as `--require`, `--import`, and `--conditions` also accept a separate
 value. Positional script arguments are rejected.
 
+## Selection and build checks
+
+```sh
+fwa --strict
+fwa --filter services/payment --exclude integration
+fwa --strict --filter user --prune
+```
+
+`--filter` and `--exclude` match literal, case-sensitive text in compiled
+paths relative to `outDir`. Both slash styles are accepted. Each option can
+be used once. Exclusion wins. Only selected files are checked, pruned, or
+run. An empty selection returns exit code 1.
+
+`--strict` additionally checks for [missing compiled tests](typescript-config.md#strict-mode)
+in the selection. Missing or outdated output blocks both execution and pruning.
+Without this option, discovery starts in `outDir` and only checks existing outputs.
+
+## Preview
+
+```sh
+fwa --list
+fwa --dry-run --strict
+fwa --prune --dry-run
+```
+
+`--list` writes each selected compiled path relative to the project root on
+its own line. It sends diagnostics to stderr. `--dry-run` groups the results
+by readiness, missing sources, outdated outputs, and missing outputs with
+`--strict`. With `--prune`, it also identifies files that would be removed.
+
+Both modes leave files untouched and skip execution. Use one mode per
+invocation. The exit code is 1 if validation blocks the run or if no
+runnable tests would remain.
+
 ## Options
 
 ```text
@@ -98,6 +132,11 @@ Usage: fwa [project-root] [options]
 Options:
   -p, --project <path>     TypeScript config file or directory.
   --prune                  Prune stale compiled tests without source.
+  --strict                 Check for missing compiled tests.
+  --filter <text>          Select test paths containing text.
+  --exclude <text>         Exclude test paths containing text.
+  --list                   List selected files without running or pruning.
+  --dry-run                Preview validation and pruning without changes.
   -i, --isolation <mode>   Test isolation: process or none. Default: process.
   --node-args <args...>    Pass remaining args to Node test processes.
   -h, --help               Show help.

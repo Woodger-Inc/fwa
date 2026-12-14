@@ -12,14 +12,11 @@
  */
 
 import fs from 'node:fs';
-import { createRequire } from 'node:module';
 import path from 'node:path';
 import process from 'node:process';
 
-import type { SuiteRunnerOptions } from './application/run-suite';
 import { runCli } from './bootstrap/cli';
-
-const loadModule = createRequire(__filename);
+import { previewSuite, runSuite } from './index';
 
 function readPackageVersion(packageFile: string): string {
   const packageJson: unknown = JSON.parse(fs.readFileSync(packageFile, 'utf8'));
@@ -32,20 +29,13 @@ function readPackageVersion(packageFile: string): string {
   return version;
 }
 
-function runSuite(options: SuiteRunnerOptions): void {
-  // Keep help and version lightweight by loading TypeScript-backed suite
-  // infrastructure only when test execution is actually requested.
-  const suiteModule = loadModule('./bootstrap/suite') as typeof import('./bootstrap/suite');
-
-  suiteModule.runSuite(options);
-}
-
 runCli({
   args: process.argv.slice(2),
   defaultProjectDir: process.cwd(),
   runnerFile: __filename
 }, {
   readVersion: () => readPackageVersion(path.resolve(__dirname, '..', 'package.json')),
+  previewSuite,
   runSuite,
   setExitCode: (code) => {
     process.exitCode = code;

@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { createFilesMatcher } from 'get-tsconfig';
 
 import { defaultRunnerConfig } from '../config';
 import { toProjectPath } from './project-path';
@@ -19,6 +20,7 @@ export type TsConfigDirectories = {
   sourceDir: string;
   distDir: string;
   allowJs: boolean;
+  matchesSource?: (file: string) => boolean;
 };
 
 /**
@@ -68,11 +70,12 @@ function resolveTsConfigFile(projectDir: string, projectPath: string | undefined
  */
 export function readTsConfigDirectories(
   projectDir: string,
-  projectPath?: string
+  projectPath?: string,
+  strict = false
 ): TsConfigDirectories {
   const configFile = resolveTsConfigFile(projectDir, projectPath);
   const configDir = path.dirname(configFile);
-  const parsedConfig = parseRunnerTsConfig(configFile, projectDir);
+  const parsedConfig = parseRunnerTsConfig(configFile, projectDir, strict);
   const sourceDir = parsedConfig.compilerOptions?.rootDir;
   const distDir = parsedConfig.compilerOptions?.outDir;
 
@@ -82,11 +85,18 @@ export function readTsConfigDirectories(
     );
   }
 
-  return {
+  const directories: TsConfigDirectories = {
     sourceDir: sourceDir === undefined
       ? configDir
       : path.resolve(configDir, sourceDir),
     distDir: path.resolve(configDir, distDir),
     allowJs: parsedConfig.compilerOptions?.allowJs ?? parsedConfig.compilerOptions?.checkJs ?? false
   };
+
+  if (strict) {
+    const match = createFilesMatcher({ path: configFile, config: parsedConfig });
+    directories.matchesSource = (file) => match(file) !== undefined;
+  }
+
+  return directories;
 }

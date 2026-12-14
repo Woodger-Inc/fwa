@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { parseTsconfig } from 'get-tsconfig';
+import { parseTsconfig, type TsConfigJsonResolved } from 'get-tsconfig';
 import {
   parse as parseJsonConfig,
   type ParseError,
@@ -8,15 +8,6 @@ import {
 } from 'jsonc-parser';
 
 import { toProjectPath } from './project-path';
-
-type RunnerTsConfig = {
-  compilerOptions?: {
-    rootDir?: string;
-    outDir?: string;
-    allowJs?: boolean;
-    checkJs?: boolean;
-  };
-};
 
 const readFileCacheKeyPrefix = 'readFileSync:';
 const readFileCacheKeySuffix = ':utf8';
@@ -75,7 +66,8 @@ function parseJsonConfigObject(
 function sanitizeTsConfig(
   config: Record<string, unknown>,
   configFile: string,
-  projectDir: string
+  projectDir: string,
+  strict: boolean
 ): string {
   const extendedConfig = config['extends'];
   const isExtendsList = Array.isArray(extendedConfig)
@@ -133,6 +125,22 @@ function sanitizeTsConfig(
     compilerOptions: sanitizedCompilerOptions
   };
 
+  if (strict) {
+    for (const name of ['files', 'include', 'exclude']) {
+      const entries = config[name];
+
+      if (entries === undefined) {
+        continue;
+      }
+
+      if (!Array.isArray(entries) || !entries.every((entry) => typeof entry === 'string')) {
+        throw invalidConfigError(configFile, projectDir, `${name} must be an array of strings`);
+      }
+
+      sanitizedConfig[name] = entries;
+    }
+  }
+
   if (extendedConfig !== undefined) {
     sanitizedConfig['extends'] = extendedConfig;
   }
@@ -169,7 +177,8 @@ class RunnerTsConfigCache extends Map<string, string> {
 
   public constructor(
     selectedConfigFile: string,
-    private readonly projectDir: string
+    private readonly projectDir: string,
+    private readonly strict: boolean
   ) {
     super();
 
@@ -186,7 +195,7 @@ class RunnerTsConfigCache extends Map<string, string> {
       `${readFileCacheKeyPrefix}${
         this.resolvedSelectedConfigFile
       }${readFileCacheKeySuffix}`,
-      sanitizeTsConfig(config, this.resolvedSelectedConfigFile, projectDir)
+      sanitizeTsConfig(config, this.resolvedSelectedConfigFile, projectDir, strict)
     );
   }
 
@@ -204,7 +213,7 @@ class RunnerTsConfigCache extends Map<string, string> {
         || path.basename(configFile) !== 'package.json'
       );
       const cachedContents = isRunnerConfig
-        ? sanitizeTsConfig(config, configFile, this.projectDir)
+        ? sanitizeTsConfig(config, configFile, this.projectDir, this.strict)
         : JSON.stringify(config);
 
       super.set(key, cachedContents);
@@ -236,9 +245,10 @@ class RunnerTsConfigCache extends Map<string, string> {
 
 export function parseRunnerTsConfig(
   configFile: string,
-  projectDir: string
-): RunnerTsConfig {
-  const cache = new RunnerTsConfigCache(configFile, projectDir);
+  projectDir: string,
+  strict = false
+): TsConfigJsonResolved {
+  const cache = new RunnerTsConfigCache(configFile, projectDir, strict);
 
   for (;;) {
     try {

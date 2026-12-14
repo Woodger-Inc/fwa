@@ -51,9 +51,9 @@ selected project root. It is rejected when `outDir` is the project root,
 resolves outside it, or equals or contains `rootDir`. These checks follow
 symlinks. A dedicated output directory under `rootDir` is allowed.
 
-The full test list is validated before deletion. If another compiled test is
-outdated, pruning does not remove any files and the run fails with the rebuild
-diagnostic.
+The full selection is validated before deletion. An outdated test or a
+missing output detected by [strict mode](typescript-config.md#strict-mode)
+blocks all deletions. Run `fwa --prune --dry-run` to preview the changes.
 
 ## Source Test Is Newer
 
