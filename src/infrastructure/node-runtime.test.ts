@@ -53,9 +53,11 @@ describe('assertExplicitNodeTestOptionsSupported', () => {
     assert.doesNotThrow(() => assertExplicitNodeTestOptionsSupported({
       nodeArgs: ['--no-warnings', '--conditions=development', '--require', './setup.js']
     }, '22.10.0'));
+
     assert.throws(() => assertExplicitNodeTestOptionsSupported({
       nodeArgs: ['--no-warnings', 'other.js']
     }, '22.10.0'), /positional/);
+
     assert.throws(() => assertExplicitNodeTestOptionsSupported({
       nodeArgs: ['--require']
     }, '22.10.0'), /requires a value/);

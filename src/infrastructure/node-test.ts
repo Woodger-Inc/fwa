@@ -104,6 +104,7 @@ function startTestRun(
   signal?: AbortSignal
 ): ReturnType<typeof run> {
   assertInProcessRunAvailable(isolation, signal);
+
   const stream = run(createRunOptions(testFiles, isolation, nodeArgs, concurrency, signal));
 
   if (isolation === 'none') {
@@ -294,6 +295,7 @@ function recordFallbackResult(
   }
 
   counts.failed += 1;
+
   return true;
 }
 
@@ -330,6 +332,7 @@ function createOutputForwarder(output: SuiteOutput): {
       }
     }
   });
+
   /** Propagate destination errors to the active pipeline. */
   const handleOutputError = (error: unknown): void => {
     stream.destroy(toError(error));
@@ -357,6 +360,7 @@ export async function writeJsonReport(
     await pipeline(async function* () {
       yield `${JSON.stringify(await result)}\n`;
     }, forwarder.stream);
+
     return await result;
   } finally {
     forwarder.dispose();
@@ -428,6 +432,7 @@ export async function runNodeTestFilesAsync(
     options.concurrency,
     options.signal
   );
+
   let rejectExecution: ((error: unknown) => void) | undefined;
   const resultPromise = new Promise<NodeTestExecutionResult>((resolve, reject) => {
     const fallbackCounts = createEmptyCounts();
@@ -477,6 +482,7 @@ export async function runNodeTestFilesAsync(
       const counts = summary?.counts ?? { ...fallbackCounts };
       const durationMs = summary?.durationMs
         ?? performance.now() - startedAt;
+
       const result = {
         success,
         counts,

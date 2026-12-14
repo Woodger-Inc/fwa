@@ -95,18 +95,22 @@ function reportPreview(
     const action = preview.filesToPrune.length ? 'Would prune' : 'Missing source';
     details.push(`${action}: ${relative(file)}`);
   }
+
   for (const { compiled, source } of preview.outdatedFiles) {
     details.push(`Outdated: ${relative(compiled)} (source: ${relative(source)})`);
   }
+
   for (const { compiled, source } of preview.missingFiles) {
     details.push(`Missing compiled test: ${relative(compiled)} (source: ${relative(source)})`);
   }
+
   if (!preview.runnableFiles.length) {
     details.push('No runnable tests found.');
   }
 
   if (details.length) {
     const message = `${details.join('\n')}\n`;
+
     if (mode === '--list') {
       dependencies.writeStderr(message);
     }
@@ -127,26 +131,32 @@ function parseSuiteArgs(options: RunCliOptions): {
     projectDir: options.defaultProjectDir,
     runnerFile: options.runnerFile
   };
+
   const seen = new Set<string>();
   const roots: string[] = [];
   let preview: PreviewMode | undefined;
 
   const boundary = options.args.indexOf('--node-args');
   const args = boundary === -1 ? options.args : options.args.slice(0, boundary);
+
   if (args.includes('--help') || args.includes('-h')) {
     throw new Error('Help option cannot be combined with other arguments.');
   }
+
   if (args.includes('--version') || args.includes('-v')) {
     throw new Error('Version option cannot be combined with other arguments.');
   }
 
   const tokens = args.values();
+
   /** Consume one value without swallowing a subsequent option. */
   function readValue(flag: string): string {
     const value = tokens.next().value;
+
     if (!value?.trim() || value.startsWith('-')) {
       throw new Error(`Option ${flag} expects a value.`);
     }
+
     return value;
   }
 
@@ -157,9 +167,11 @@ function parseSuiteArgs(options: RunCliOptions): {
     }
 
     const flag = arg === '-p' ? '--project' : arg === '-i' ? '--isolation' : arg;
+
     if (seen.has(flag)) {
       throw new Error(`Option ${flag} cannot be specified more than once.`);
     }
+
     seen.add(flag);
 
     switch (flag) {
@@ -180,17 +192,21 @@ function parseSuiteArgs(options: RunCliOptions): {
         break;
       case '--concurrency': {
         const value = readValue(flag);
+
         if (!/^\d+$/.test(value) || !isValidConcurrency(Number(value))) {
           throw new Error('Option --concurrency expects an integer between 1 and 4294967295.');
         }
+
         suite.concurrency = Number(value);
         break;
       }
       case '--reporter': {
         const value = readValue(flag);
+
         if (!isSuiteReporter(value)) {
           throw new Error('Option --reporter expects "spec", "tap", "junit" or "json".');
         }
+
         suite.reporter = value;
         break;
       }
@@ -199,13 +215,16 @@ function parseSuiteArgs(options: RunCliOptions): {
         if (preview !== undefined) {
           throw new Error('Options --list and --dry-run cannot be combined.');
         }
+
         preview = flag;
         break;
       case '--isolation': {
         const value = readValue(flag);
+
         if (!isTestIsolation(value)) {
           throw new Error('Option --isolation expects "process" or "none".');
         }
+
         suite.isolation = value;
         break;
       }
@@ -216,9 +235,11 @@ function parseSuiteArgs(options: RunCliOptions): {
 
   if (boundary !== -1) {
     suite.nodeArgs = options.args.slice(boundary + 1);
+
     if (!suite.nodeArgs.length) {
       throw new Error('Option --node-args expects at least one value.');
     }
+
     if (suite.isolation === 'none') {
       throw new Error('Option --node-args cannot be used with isolation "none".');
     }
@@ -227,10 +248,13 @@ function parseSuiteArgs(options: RunCliOptions): {
   if (roots.length > 1) {
     throw new Error(`Unexpected arguments: ${roots.slice(1).join(' ')}`);
   }
+
   if (preview !== undefined && (suite.reporter === 'tap' || suite.reporter === 'junit')) {
     throw new Error('Preview modes support only text or --reporter json.');
   }
+
   suite.projectDir = roots[0] ?? options.defaultProjectDir;
+
   return { suite, preview };
 }
 
@@ -256,11 +280,13 @@ export function runCli(options: RunCliOptions, dependencies: RunCliDependencies)
 
   try {
     const { suite, preview } = parseSuiteArgs(options);
+
     if (preview === undefined) {
       dependencies.runSuite(suite);
     }
     else {
       const result = dependencies.previewSuite(suite);
+
       if (suite.reporter === 'json') {
         dependencies.writeStdout(`${JSON.stringify(result)}\n`);
         dependencies.setExitCode(result.exitCode);

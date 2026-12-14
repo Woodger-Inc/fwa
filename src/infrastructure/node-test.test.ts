@@ -69,6 +69,7 @@ describe('runNodeTestFiles', () => {
       reportError: (error) => errors.push(error),
       setExitCode: (code) => exitCodes.push(code)
     });
+
     stream.emit('test:fail', { nesting: 0, skip: {} });
     stream.end();
 
@@ -156,13 +157,16 @@ describe('runNodeTestFilesAsync', () => {
       values.push(options.concurrency);
       const stream = new PassThrough({ objectMode: true });
       stream.end();
+
       return stream;
     });
 
     const files = ['/project/dist/a.test.js', '/project/dist/b.test.js'];
+
     await runNodeTestFilesAsync(files, 'process', []);
     await runNodeTestFilesAsync(files, 'process', [], { concurrency: 1 });
     await runNodeTestFilesAsync(files, 'process', [], { concurrency: 4 });
+
     assert.deepEqual(values, [true, 1, 4]);
   });
 
@@ -211,6 +215,7 @@ describe('runNodeTestFilesAsync', () => {
 
     t.mock.method(testStream, 'compose', () => {
       testStream.resume();
+
       return reporterStream;
     });
     t.mock.method(
@@ -332,6 +337,7 @@ describe('runNodeTestFilesAsync', () => {
 
     t.mock.method(testStream, 'compose', () => {
       testStream.resume();
+
       return reporterStream;
     });
     t.mock.method(
@@ -562,6 +568,7 @@ describe('runNodeTestFilesAsync', () => {
     });
     t.mock.method(testStream, 'compose', () => {
       testStream.resume();
+
       return reporterStream;
     });
     t.mock.method(
@@ -626,6 +633,7 @@ describe('runNodeTestFilesAsync', () => {
         callback();
       }
     });
+
     const initialErrorListeners = output.listenerCount('error');
 
     t.after(() => {
@@ -633,6 +641,7 @@ describe('runNodeTestFilesAsync', () => {
     });
     t.mock.method(testStream, 'compose', () => {
       testStream.resume();
+
       return reporterStream;
     });
     t.mock.method(
@@ -669,10 +678,12 @@ describe('runNodeTestFilesAsync', () => {
         completeWrite = callback;
       }
     });
+
     const initialErrorListeners = output.listenerCount('error');
 
     t.mock.method(testStream, 'compose', () => {
       testStream.resume();
+
       return reporterStream;
     });
     t.mock.method(

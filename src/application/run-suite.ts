@@ -253,6 +253,7 @@ export function discoverSuiteFiles(
   dependencies.assertDirectory(options.sourceDir, 'sourceDir', options.projectDir);
 
   const runner = dependencies.resolvePath(options.runnerFile);
+
   /** Apply the same runner exclusion and path filters to existing and expected outputs. */
   const selectsOutput = (file: string): boolean => {
     if (dependencies.resolvePath(file) === runner) {
@@ -264,6 +265,7 @@ export function discoverSuiteFiles(
     }
 
     const relative = dependencies.toProjectPath(file, options.distDir);
+
     return (options.filter === undefined || relative.includes(options.filter))
       && (options.exclude === undefined || !relative.includes(options.exclude));
   };

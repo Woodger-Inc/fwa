@@ -22,25 +22,31 @@ function createProject(t: TestContext) {
 
   function write(name: string, contents = ''): string {
     const file = path.join(projectDir, name);
+
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, contents);
+
     return file;
   }
 
   function cli(...args: string[]) {
     const env = { ...process.env };
     delete env['NODE_TEST_CONTEXT'];
+
     const result = spawnSync(process.execPath, [path.join(__dirname, 'bin.js'), ...args], {
       cwd: projectDir,
       env,
       encoding: 'utf8',
       timeout: 10000
     });
+
     assert.ifError(result.error);
+
     return result;
   }
 
   write('tsconfig.json', JSON.stringify({ compilerOptions: { rootDir: 'src', outDir: 'dist' } }));
+
   return { projectDir, write, cli };
 }
 
@@ -86,10 +92,13 @@ test('only accepts mjs and cjs sources with JavaScript input enabled', (t) => {
   write('src/a.test.cjs');
   write('src/b.spec.mjs');
   const files = [write('dist/a.test.cjs'), write('dist/b.spec.mjs')];
+
   assert.throws(() => prepareSuite({ projectDir }), /Stale compiled tests/);
+
   write('tsconfig.json', JSON.stringify({
     compilerOptions: { rootDir: 'src', outDir: 'dist', allowJs: true }
   }));
+
   assert.deepEqual(prepareSuite({ projectDir }).testFiles, files);
 });
 
@@ -135,8 +144,10 @@ test('strict preparation observes inherited input patterns, files and exclusions
   const ready = write('dist/unit/ok.test.js');
 
   assert.deepEqual(prepareSuite({ projectDir }).testFiles, [ready]);
+
   const options = { projectDir, strict: true };
   const preview = previewSuite(options);
+
   assert.equal(preview.exitCode, 1);
   assert.deepEqual(preview.missingFiles.map(({ compiled }) => path.basename(compiled)), [
     'explicit.test.js', 'missing.spec.cjs', 'missing.test.js', 'missing.test.mjs'
@@ -158,6 +169,7 @@ test('strict checking skips emitted files, dependencies and the runner itself', 
   write('feature/ok.test.js');
   const file = write('build/feature/ok.test.js');
   const runnerFile = path.join(projectDir, 'build', 'runner.test.js');
+
   assert.deepEqual(prepareSuite({ projectDir, strict: true, runnerFile }).testFiles, [file]);
 });
 
@@ -173,6 +185,7 @@ test('filters scope strict validation, execution and pruning to selected output 
   const pruned = write('dist/services/old.test.js');
   const excluded = write('dist/services/integration/old.test.js');
   const other = write('dist/other.test.js');
+
   const options = {
     projectDir,
     filter: 'services\\',
@@ -180,9 +193,12 @@ test('filters scope strict validation, execution and pruning to selected output 
     strict: true,
     prune: true
   };
+
   assert.deepEqual(previewSuite(options).filesToPrune, [pruned]);
   assert.ok(fs.existsSync(pruned));
+
   const run = cli('--strict', '--filter', 'services/', '--exclude', 'integration', '--prune');
+
   assert.equal(run.status, 0, run.stderr);
   assert.match(run.stdout, /selected user/);
   assert.deepEqual(prepareSuite(options).testFiles, [kept]);
@@ -247,14 +263,18 @@ test('missing or outdated outputs block all deletions and appear together in a p
   fs.utimesSync(stale, 1, 1);
   const options = { projectDir, strict: true, prune: true };
   const code = process.exitCode;
+
   const preview = previewSuite(options);
+
   assert.equal(process.exitCode, code);
   assert.equal(preview.exitCode, 1);
   assert.deepEqual(preview.filesToPrune, []);
   assert.deepEqual(preview.orphanFiles, [orphan]);
   assert.equal(preview.missingFiles[0]?.source, source);
   assert.equal(preview.outdatedFiles[0]?.compiled, stale);
+
   const dry = cli('--dry-run', '--strict', '--prune');
+
   assert.equal(dry.status, 1);
   assert.match(dry.stdout, /Outdated: dist\/stale.test.js/);
   assert.match(dry.stdout, /Missing compiled test: dist\/missing.test.js/);
@@ -268,6 +288,7 @@ test('blocks pruning when strict checking finds a missing output', (t) => {
   write('src/missing.test.ts');
 
   const run = cli('--strict', '--prune');
+
   assert.equal(run.status, 1);
   assert.match(run.stderr, /Missing compiled tests/);
   assert.ok(fs.existsSync(orphan));
@@ -277,12 +298,14 @@ test('rejects invalid CLI selection options before pruning', (t) => {
   const { write, cli } = createProject(t);
   write('src/file.ts');
   const orphan = write('dist/old.test.js');
+
   for (const args of [
     ['--list', '--dry-run'], ['--filter'], ['--exclude', ''], ['--strict', '--strict'],
     ['--filter', 'one', '--filter', 'two']
   ]) {
     assert.equal(cli('--prune', ...args).status, 1);
   }
+
   assert.ok(fs.existsSync(orphan));
 });
 
@@ -307,8 +330,10 @@ test('keeps successful JSON output separate from prune diagnostics', (t) => {
   write('dist/bad.test.js', "throw Error('unexpected execution');");
 
   const pass = cli('--filter', 'good', '--prune', '--reporter', 'json');
+
   assert.equal(pass.status, 0, pass.stderr);
   assert.match(pass.stderr, /Pruned/);
+
   const passed = JSON.parse(pass.stdout) as SuiteRunResult;
   assert.equal(passed.status, 'passed');
   assert.equal(passed.counts.passed, 1);
@@ -326,7 +351,9 @@ test('reports passed and failed counts for a failing JSON run', (t) => {
   );
 
   const fail = cli('--concurrency', '1', '--reporter', 'json');
+
   assert.equal(fail.status, 1);
+
   const failed = JSON.parse(fail.stdout) as SuiteRunResult;
   assert.equal(failed.status, 'failed');
   assert.equal(failed.exitCode, 1);
@@ -341,6 +368,7 @@ test('reports an empty JSON result for an unmatched filter', (t) => {
   write('dist/good.test.js');
 
   const empty = cli('--filter', 'missing', '--reporter', 'json');
+
   assert.equal(empty.status, 1);
   assert.equal((JSON.parse(empty.stdout) as SuiteRunResult).status, 'empty');
 });
@@ -350,8 +378,10 @@ test('JSON preview reports missing tests without modifying output', (t) => {
   write('src/missing.spec.cts');
   const orphan = write('dist/old.test.js');
   const expected = previewSuite({ projectDir, strict: true, prune: true });
+
   for (const mode of ['--list', '--dry-run']) {
     const result = cli(mode, '--strict', '--prune', '--reporter', 'json');
+
     assert.equal(result.status, 1);
     assert.deepEqual(JSON.parse(result.stdout), expected);
     assert.ok(fs.existsSync(orphan));
@@ -365,7 +395,9 @@ test('preserves failure status with TAP output', (t) => {
     'dist/fail.test.js',
     "require('node:test').test('failed test', () => { throw Error('expected'); });"
   );
+
   const tap = cli('--reporter', 'tap');
+
   assert.equal(tap.status, 1, tap.stderr);
   assert.match(tap.stdout, /^TAP version/);
   assert.match(tap.stdout, /not ok 1 - failed test/);
@@ -380,6 +412,7 @@ test('preserves failure status with JUnit output', (t) => {
   );
 
   const junit = cli('--reporter', 'junit');
+
   assert.equal(junit.status, 1, junit.stderr);
   assert.match(junit.stdout, /<testsuites>/);
   assert.match(junit.stdout, /<failure/);
@@ -391,6 +424,7 @@ test('keeps caller-owned JSON output open for empty plans', async (t) => {
   write('src/ok.test.ts');
   write('dist/ok.test.js');
   const plan = prepareSuite({ projectDir, filter: 'absent' });
+
   let written = '';
   const output = new Writable({
     write(chunk: Buffer, _encoding, callback) {
@@ -401,7 +435,9 @@ test('keeps caller-owned JSON output open for empty plans', async (t) => {
     }
   });
   const code = process.exitCode;
+
   const result = await runPreparedSuite(plan, { output, reporter: 'json' });
+
   assert.deepEqual(JSON.parse(written), result);
   assert.equal(output.writableEnded, false);
   assert.equal(output.listenerCount('error'), 0);
@@ -419,6 +455,7 @@ test('rejects JSON write errors for empty plans without setting the exit code', 
       callback(new Error('JSON output failed'));
     }
   });
+
   await assert.rejects(runPreparedSuite(plan, {
     output: broken,
     reporter: 'json'
@@ -473,15 +510,18 @@ test('rejects invalid CLI execution settings before pruning', (t) => {
   const { write, cli } = createProject(t);
   write('src/ok.test.ts');
   const orphan = write('dist/old.test.js');
+
   for (const args of [
     ['--concurrency', '0'], ['--concurrency', '1.5'], ['--concurrency', '2e3'],
     ['--concurrency', '2', '--concurrency', '3'], ['--reporter', 'missing'],
     ['--reporter', 'tap', '--list'], ['--reporter', 'json', '--reporter', 'spec']
   ]) {
     const result = cli('--prune', ...args);
+
     assert.equal(result.status, 1);
     assert.match(result.stderr, /Option|Preview/);
   }
+
   assert.ok(fs.existsSync(orphan));
 });
 
@@ -493,6 +533,7 @@ test('rejects invalid API concurrency before pruning', async (t) => {
   for (const concurrency of [0, -1, 1.1, Infinity, NaN, 2 ** 32]) {
     await assert.rejects(runSuiteAsync({ projectDir, prune: true, concurrency }), /concurrency/);
   }
+
   assert.ok(fs.existsSync(orphan));
 });
 
@@ -512,6 +553,7 @@ test('runs each test process after the previous one exits with --concurrency 1',
   const result = cli('--concurrency', '1');
 
   assert.equal(result.status, 0, result.stderr);
+
   const events = fs.readFileSync(path.join(projectDir, 'events'), 'utf8');
 
   assert.equal(events, 'a start\na end\nb start\nb end\n');

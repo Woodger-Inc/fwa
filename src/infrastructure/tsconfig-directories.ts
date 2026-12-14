@@ -76,7 +76,9 @@ export function readTsConfigDirectories(
 ): TsConfigDirectories {
   const configFile = resolveTsConfigFile(projectDir, projectPath);
   const configDir = path.dirname(configFile);
+
   const parsedConfig = parseRunnerTsConfig(configFile, projectDir, strict);
+
   const sourceDir = parsedConfig.compilerOptions?.rootDir;
   const distDir = parsedConfig.compilerOptions?.outDir;
 

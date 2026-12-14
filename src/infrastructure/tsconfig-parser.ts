@@ -48,6 +48,7 @@ function parseJsonConfigObject(
       allowTrailingComma: true
     }
   );
+
   const parseError = parseErrors[0];
 
   if (parseError !== undefined) {

@@ -278,17 +278,20 @@ describe('prepareSuite', () => {
     for (const source of sources) {
       fs.writeFileSync(path.join(sourceDir, source), '');
     }
+
     for (const file of files) {
       fs.writeFileSync(file, '');
     }
 
     const options = { projectDir, prune: true };
+
     assert.deepEqual(prepareSuite(options).testFiles, files);
 
     const orphan = path.join(distDir, '0.test.js');
     fs.writeFileSync(orphan, '');
     fs.utimesSync(path.join(distDir, 'b.spec.js'), 1, 1);
     fs.utimesSync(path.join(distDir, 'c.test.js'), 1, 1);
+
     assert.throws(() => prepareSuite(options), /src\/b\.spec\.tsx[\s\S]*src\/c\.test\.js/);
     assert.ok(fs.existsSync(orphan));
   });
@@ -303,8 +306,11 @@ describe('prepareSuite', () => {
     fs.writeFileSync(path.join(projectDir, 'sample.test.js'), '');
     fs.writeFileSync(file, '');
     fs.writeFileSync(configFile, '{"compilerOptions":{"outDir":"dist"}}');
+
     assert.throws(() => prepareSuite({ projectDir }), /Stale compiled tests/);
+
     fs.writeFileSync(configFile, '{"compilerOptions":{"outDir":"dist","checkJs":true}}');
+
     assert.deepEqual(prepareSuite({ projectDir }).testFiles, [file]);
   });
 
@@ -402,6 +408,7 @@ describe('runPreparedSuite', () => {
       encoding: 'utf8',
       timeout: 10000
     });
+
     assert.ifError(child.error);
     assert.equal(child.status, 0, child.stderr);
     assert.match(child.stdout, /completed/);

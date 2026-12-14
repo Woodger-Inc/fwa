@@ -179,6 +179,7 @@ export function assertExplicitNodeTestOptionsSupported(
   if (options.concurrency !== undefined && !isValidConcurrency(options.concurrency)) {
     throw new RangeError('concurrency must be a positive integer between 1 and 4294967295.');
   }
+
   if (options.reporter !== undefined && !isSuiteReporter(options.reporter)) {
     throw new TypeError('reporter must be "spec", "tap", "junit" or "json".');
   }

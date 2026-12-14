@@ -251,6 +251,7 @@ function findMissingTests(testFiles: string[], options: CompiledTestCheckOptions
     }))
   ));
   const extensions = mappings.map(({ source }) => source);
+
   const realDist = fs.realpathSync(options.distDir);
   const distInSource = path.resolve(
     options.sourceDir,
@@ -350,6 +351,7 @@ export function checkCompiledTests(
 ): string[] {
   const preview = inspectCompiledTests(testFiles, options);
   const { projectDir, orphanFiles, outdatedFiles, missingFiles, filesToPrune } = preview;
+
   const errors: string[] = [];
 
   if (!options.prune && orphanFiles.length) {

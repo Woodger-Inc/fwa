@@ -77,6 +77,7 @@ export function resolveSuiteOptions(options: SuiteRunnerOptions): ResolvedSuiteR
 
   for (const name of ['filter', 'exclude'] as const) {
     const value = options[name];
+
     if (value !== undefined) {
       if (typeof value !== 'string' || !value.trim()) {
         throw new TypeError(`${name} must be a non-empty string.`);
@@ -110,6 +111,7 @@ const preparationDependencies = {
 export function previewSuite(options: SuitePreparationOptions): SuitePreview {
   const resolved = resolveSuiteOptions(options);
   const { files, checkOptions } = discoverSuiteFiles(resolved, preparationDependencies);
+
   return inspectCompiledTests(files, checkOptions);
 }
 
@@ -197,6 +199,7 @@ export async function runPreparedSuite(
   assertAsyncOptions(options);
 
   const result = executePlan(plan, resolveExecutionOptions(options));
+
   if (options.reporter === 'json' && options.output !== undefined) {
     return writeJsonReport(options.output, result);
   }
@@ -263,9 +266,11 @@ export function runSuite(options: SuiteRunnerOptions): void {
     // Preserve synchronous preparation errors while sharing the JSON result
     // and summary fallback with the asynchronous API.
     const plan = prepareSuiteUseCase(resolved, { ...preparationDependencies, warn });
+
     if (!plan.testFiles.length) {
       process.exitCode = 1;
     }
+
     void runPreparedSuite(plan, { ...options, output: process.stdout }).then((result) => {
       if (result.exitCode) {
         process.exitCode = result.exitCode;
@@ -274,6 +279,7 @@ export function runSuite(options: SuiteRunnerOptions): void {
       process.exitCode = 1;
       console.error(error);
     });
+
     return;
   }
 
