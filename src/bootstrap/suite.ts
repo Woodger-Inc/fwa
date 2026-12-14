@@ -42,9 +42,7 @@ import { assertExplicitNodeTestOptionsSupported } from '../infrastructure/node-r
  * Source and output directories always come from tsconfig so the runner follows
  * the same project layout rules as a normal TypeScript build.
  */
-export function resolveSuiteOptions(
-  options: SuiteRunnerOptions
-): ResolvedSuiteRunnerOptions {
+export function resolveSuiteOptions(options: SuiteRunnerOptions): ResolvedSuiteRunnerOptions {
   const projectDir = path.resolve(options.projectDir);
   const { prune, strict, runnerFile, log } = options;
 
@@ -237,9 +235,7 @@ async function executePlan(
  * Configuration and preparation failures reject the promise. Test failures
  * resolve to a result with `status: 'failed'`.
  */
-export async function runSuiteAsync(
-  options: AsyncSuiteRunnerOptions
-): Promise<SuiteRunResult> {
+export async function runSuiteAsync(options: AsyncSuiteRunnerOptions): Promise<SuiteRunResult> {
   assertAsyncOptions(options);
   assertInProcessRunAvailable(options.isolation, options.signal);
 

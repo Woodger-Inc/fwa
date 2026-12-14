@@ -41,10 +41,7 @@ export type SuiteEvent = {
  * reporter while remaining compatible with native writable streams.
  */
 export type SuiteOutput = {
-  write(
-    chunk: Uint8Array | string,
-    callback?: (error?: Error | null) => void
-  ): boolean;
+  write(chunk: Uint8Array | string, callback?: (error?: Error | null) => void): boolean;
   on(event: 'error', listener: (error: unknown) => void): unknown;
   removeListener(event: 'error', listener: (error: unknown) => void): unknown;
 };
@@ -239,15 +236,8 @@ export type PrepareSuiteUseCaseDependencies = Pick<
 export type RunSuiteUseCaseDependencies = {
   assertDirectory(dir: string, name: string, projectDir: string): void;
   collectTestFiles(dir: string, extensions: readonly TestExtension[]): string[];
-  checkCompiledTests(
-    testFiles: string[],
-    options: CompiledTestCheckOptions
-  ): string[];
-  runTestFiles(
-    testFiles: string[],
-    isolation: TestIsolation,
-    nodeArgs: readonly string[]
-  ): void;
+  checkCompiledTests(testFiles: string[], options: CompiledTestCheckOptions): string[];
+  runTestFiles(testFiles: string[], isolation: TestIsolation, nodeArgs: readonly string[]): void;
   resolvePath(file: string): string;
   setExitCode(code: number): void;
   toProjectPath(file: string, projectDir: string): string;

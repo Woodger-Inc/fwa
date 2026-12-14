@@ -130,7 +130,8 @@ function createRunOptions(
   // default path compatible, but fail if a non-default behavior is required.
   if (supportsNodeTestIsolation()) {
     runOptions.isolation = isolation;
-  } else if (isolation === 'none') {
+  }
+  else if (isolation === 'none') {
     assertNodeTestIsolationSupported();
   }
 
@@ -232,9 +233,7 @@ function isNativeSummary(value: unknown): value is NativeSummary {
 }
 
 /** Derive failures on runtimes that omit the failed counter. */
-function normalizeSummaryCounts(
-  summary: NativeSummary
-): SuiteTestCounts {
+function normalizeSummaryCounts(summary: NativeSummary): SuiteTestCounts {
   const failed = summary.counts.failed ?? Math.max(
     0,
     summary.counts.tests
@@ -325,7 +324,8 @@ function createOutputForwarder(output: SuiteOutput): {
         output.write(chunk, (error?: Error | null) => {
           callback(error ?? undefined);
         });
-      } catch (error) {
+      }
+      catch (error) {
         callback(toError(error));
       }
     }
@@ -449,10 +449,7 @@ export async function runNodeTestFilesAsync(
     rejectExecution = rejectOnce;
 
     /** Route callback exceptions to the same promise as native stream errors. */
-    const notify = (
-      type: SuiteEvent['type'],
-      data: object
-    ): void => {
+    const notify = (type: SuiteEvent['type'], data: object): void => {
       if (settled || options.onEvent === undefined) {
         return;
       }
@@ -464,7 +461,8 @@ export async function runNodeTestFilesAsync(
 
       try {
         options.onEvent({ type, data });
-      } catch (error) {
+      }
+      catch (error) {
         rejectOnce(error);
       }
     };
@@ -560,7 +558,8 @@ export async function runNodeTestFilesAsync(
 
     try {
       return await resultPromise;
-    } catch (error) {
+    }
+    catch (error) {
       testStream.destroy(toError(error));
       throw error;
     }
@@ -570,7 +569,8 @@ export async function runNodeTestFilesAsync(
 
   try {
     reporter = testStream.compose(nativeReporters[options.reporter ?? 'spec']);
-  } catch (error) {
+  }
+  catch (error) {
     const executionError = toError(error);
 
     rejectExecution?.(executionError);
@@ -587,7 +587,8 @@ export async function runNodeTestFilesAsync(
     ]);
 
     return result;
-  } catch (error) {
+  }
+  catch (error) {
     const executionError = toError(error);
 
     rejectExecution?.(executionError);

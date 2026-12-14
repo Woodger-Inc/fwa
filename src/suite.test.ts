@@ -31,7 +31,10 @@ function createProject(t: TestContext) {
     const env = { ...process.env };
     delete env['NODE_TEST_CONTEXT'];
     const result = spawnSync(process.execPath, [path.join(__dirname, 'bin.js'), ...args], {
-      cwd: projectDir, env, encoding: 'utf8', timeout: 10000
+      cwd: projectDir,
+      env,
+      encoding: 'utf8',
+      timeout: 10000
     });
     assert.ifError(result.error);
     return result;
@@ -138,13 +141,17 @@ test('strict preparation observes inherited input patterns, files and exclusions
   assert.deepEqual(preview.missingFiles.map(({ compiled }) => path.basename(compiled)), [
     'explicit.test.js', 'missing.spec.cjs', 'missing.test.js', 'missing.test.mjs'
   ]);
-  assert.throws(() => prepareSuite(options), /Missing compiled tests[\s\S]*src\/unit\/missing.test.mts/);
+  assert.throws(
+    () => prepareSuite(options),
+    /Missing compiled tests[\s\S]*src\/unit\/missing.test.mts/
+  );
 });
 
 test('strict checking skips emitted files, dependencies and the runner itself', (t) => {
   const { projectDir, write } = createProject(t);
   write('tsconfig.json', JSON.stringify({
-    compilerOptions: { outDir: 'build', checkJs: true }, exclude: []
+    compilerOptions: { outDir: 'build', checkJs: true },
+    exclude: []
   }));
   write('node_modules/dependency/unrelated.test.ts');
   write('runner.test.ts');
@@ -159,12 +166,19 @@ test('filters scope strict validation, execution and pruning to selected output 
   write('src/services/user.test.ts');
   write('src/services/integration/missing.test.ts');
   write('src/unrelated.test.ts');
-  const kept = write('dist/services/user.test.js', "require('node:test').test('selected user', () => {});");
+  const kept = write(
+    'dist/services/user.test.js',
+    "require('node:test').test('selected user', () => {});"
+  );
   const pruned = write('dist/services/old.test.js');
   const excluded = write('dist/services/integration/old.test.js');
   const other = write('dist/other.test.js');
   const options = {
-    projectDir, filter: 'services\\', exclude: 'integration', strict: true, prune: true
+    projectDir,
+    filter: 'services\\',
+    exclude: 'integration',
+    strict: true,
+    prune: true
   };
   assert.deepEqual(previewSuite(options).filesToPrune, [pruned]);
   assert.ok(fs.existsSync(pruned));
@@ -284,7 +298,10 @@ test('rejects blank API filters before pruning', (t) => {
 test('keeps successful JSON output separate from prune diagnostics', (t) => {
   const { write, cli } = createProject(t);
   write('src/good.test.ts');
-  write('dist/good.test.js', "console.log('test output'); require('node:test').test('ok', () => {});");
+  write(
+    'dist/good.test.js',
+    "console.log('test output'); require('node:test').test('ok', () => {});"
+  );
   write('dist/good-old.test.js');
   write('src/bad.test.ts');
   write('dist/bad.test.js', "throw Error('unexpected execution');");
@@ -344,7 +361,10 @@ test('JSON preview reports missing tests without modifying output', (t) => {
 test('preserves failure status with TAP output', (t) => {
   const { write, cli } = createProject(t);
   write('src/fail.test.ts');
-  write('dist/fail.test.js', "require('node:test').test('failed test', () => { throw Error('expected'); });");
+  write(
+    'dist/fail.test.js',
+    "require('node:test').test('failed test', () => { throw Error('expected'); });"
+  );
   const tap = cli('--reporter', 'tap');
   assert.equal(tap.status, 1, tap.stderr);
   assert.match(tap.stdout, /^TAP version/);
@@ -354,7 +374,10 @@ test('preserves failure status with TAP output', (t) => {
 test('preserves failure status with JUnit output', (t) => {
   const { write, cli } = createProject(t);
   write('src/fail.test.ts');
-  write('dist/fail.test.js', "require('node:test').test('failed test', () => { throw Error('expected'); });");
+  write(
+    'dist/fail.test.js',
+    "require('node:test').test('failed test', () => { throw Error('expected'); });"
+  );
 
   const junit = cli('--reporter', 'junit');
   assert.equal(junit.status, 1, junit.stderr);
@@ -397,7 +420,8 @@ test('rejects JSON write errors for empty plans without setting the exit code', 
     }
   });
   await assert.rejects(runPreparedSuite(plan, {
-    output: broken, reporter: 'json'
+    output: broken,
+    reporter: 'json'
   }), /JSON output failed/);
   assert.equal(process.exitCode, code);
 });

@@ -9,7 +9,11 @@ import {
   isTestIsolation,
   isValidConcurrency
 } from '../config';
-import type { SuitePreparationOptions, SuitePreview, SuiteRunnerOptions } from '../application/run-suite';
+import type {
+  SuitePreparationOptions,
+  SuitePreview,
+  SuiteRunnerOptions
+} from '../application/run-suite';
 import { toProjectPath } from '../infrastructure/project-path';
 
 /**
@@ -80,7 +84,8 @@ function reportPreview(
     for (const file of preview.testFiles) {
       dependencies.writeStdout(`${relative(file)}\n`);
     }
-  } else {
+  }
+  else {
     for (const file of preview.runnableFiles) {
       details.push(`Ready: ${relative(file)}`);
     }
@@ -104,7 +109,8 @@ function reportPreview(
     const message = `${details.join('\n')}\n`;
     if (mode === '--list') {
       dependencies.writeStderr(message);
-    } else {
+    }
+    else {
       dependencies.writeStdout(message);
     }
   }
@@ -229,10 +235,7 @@ function parseSuiteArgs(options: RunCliOptions): {
 }
 
 /** Dispatch one command and map synchronous failures to a diagnostic and exit code. */
-export function runCli(
-  options: RunCliOptions,
-  dependencies: RunCliDependencies
-): void {
+export function runCli(options: RunCliOptions, dependencies: RunCliDependencies): void {
   // Help and version are informational commands. They are only accepted
   // as standalone arguments so they cannot mask invalid runner input.
   if (options.args.length === 1) {
@@ -255,16 +258,19 @@ export function runCli(
     const { suite, preview } = parseSuiteArgs(options);
     if (preview === undefined) {
       dependencies.runSuite(suite);
-    } else {
+    }
+    else {
       const result = dependencies.previewSuite(suite);
       if (suite.reporter === 'json') {
         dependencies.writeStdout(`${JSON.stringify(result)}\n`);
         dependencies.setExitCode(result.exitCode);
-      } else {
+      }
+      else {
         reportPreview(result, preview, dependencies);
       }
     }
-  } catch (error) {
+  }
+  catch (error) {
     dependencies.writeStderr(`${formatThrownError(error)}\n`);
     dependencies.setExitCode(1);
   }

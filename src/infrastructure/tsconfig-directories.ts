@@ -27,7 +27,8 @@ export type TsConfigDirectories = {
 function isFile(file: string): boolean {
   try {
     return fs.statSync(file).isFile();
-  } catch {
+  }
+  catch {
     return false;
   }
 }
@@ -36,7 +37,8 @@ function isFile(file: string): boolean {
 function isDirectory(directory: string): boolean {
   try {
     return fs.statSync(directory).isDirectory();
-  } catch {
+  }
+  catch {
     return false;
   }
 }

@@ -361,7 +361,10 @@ describe('runPreparedSuite', () => {
 
     t.after(() => fs.rmSync(projectDir, { recursive: true, force: true }));
     fs.mkdirSync(path.join(projectDir, 'dist'));
-    fs.writeFileSync(path.join(projectDir, 'tsconfig.json'), '{"compilerOptions":{"outDir":"dist"}}');
+    fs.writeFileSync(
+      path.join(projectDir, 'tsconfig.json'),
+      '{"compilerOptions":{"outDir":"dist"}}'
+    );
     fs.writeFileSync(path.join(projectDir, 'sample.test.ts'), '');
     fs.writeFileSync(path.join(projectDir, 'dist', 'sample.test.js'),
       "require('node:test').test('sample', () => {});");
@@ -394,7 +397,10 @@ describe('runPreparedSuite', () => {
     `);
 
     const child = spawnSync(process.execPath, ['runner.mjs', path.resolve(__dirname, '../..')], {
-      cwd: projectDir, env, encoding: 'utf8', timeout: 10000
+      cwd: projectDir,
+      env,
+      encoding: 'utf8',
+      timeout: 10000
     });
     assert.ifError(child.error);
     assert.equal(child.status, 0, child.stderr);

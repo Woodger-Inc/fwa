@@ -42,7 +42,10 @@ describe('assertExplicitNodeTestOptionsSupported', () => {
       '--print', '-p', '-pe', '--run=build', '--v8-options', '--test', '-'
     ]) {
       assert.throws(
-        () => assertExplicitNodeTestOptionsSupported({ nodeArgs: ['--no-warnings', flag] }, '22.10.0'),
+        () => assertExplicitNodeTestOptionsSupported(
+          { nodeArgs: ['--no-warnings', flag] },
+          '22.10.0'
+        ),
         /can prevent execution/
       );
     }

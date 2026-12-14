@@ -64,8 +64,6 @@ export function runPreparedSuite(
 }
 
 /** Prepare and execute a suite. Test failures resolve to a structured result. */
-export function runSuiteAsync(
-  options: AsyncSuiteRunnerOptions
-): Promise<SuiteRunResult> {
+export function runSuiteAsync(options: AsyncSuiteRunnerOptions): Promise<SuiteRunResult> {
   return loadSuiteModule().runSuiteAsync(options);
 }

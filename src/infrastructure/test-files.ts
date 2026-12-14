@@ -236,10 +236,7 @@ export function assertDirectory(dir: string, name: string, projectDir: string): 
  * Strict mode checks the configured source tree against the same selected
  * output paths as normal discovery. Never treat emitted JS as a new input.
  */
-function findMissingTests(
-  testFiles: string[],
-  options: CompiledTestCheckOptions
-): TestFilePair[] {
+function findMissingTests(testFiles: string[], options: CompiledTestCheckOptions): TestFilePair[] {
   const expected = options.expectedTests;
 
   if (expected === undefined) {
@@ -248,7 +245,10 @@ function findMissingTests(
 
   const sources: string[] = [];
   const mappings = defaultRunnerConfig.testFileExtensions.flatMap((mapping) => (
-    enabledSources(mapping, options.allowJs).map((source) => ({ source, compiled: mapping.compiled }))
+    enabledSources(mapping, options.allowJs).map((source) => ({
+      source,
+      compiled: mapping.compiled
+    }))
   ));
   const extensions = mappings.map(({ source }) => source);
   const realDist = fs.realpathSync(options.distDir);
@@ -308,9 +308,11 @@ export function inspectCompiledTests(
 
     if (source === undefined) {
       orphanFiles.push(file);
-    } else if (source.stat.mtimeMs > compiledStat.mtimeMs) {
+    }
+    else if (source.stat.mtimeMs > compiledStat.mtimeMs) {
       outdatedFiles.push({ compiled: file, source: source.file });
-    } else {
+    }
+    else {
       runnableFiles.push(file);
     }
   }
@@ -355,7 +357,9 @@ export function checkCompiledTests(
       'Stale compiled tests without source found.',
       '',
       'Run with --prune to remove them:',
-      ...orphanFiles.map((file) => `- ${toProjectPath(file, projectDir)}`).sort(compareDeterministically)
+      ...orphanFiles
+        .map((file) => `- ${toProjectPath(file, projectDir)}`)
+        .sort(compareDeterministically)
     ].join('\n'));
   }
 
@@ -387,7 +391,9 @@ export function checkCompiledTests(
     const log = options.log ?? ((message: string) => console.warn(message));
     log([
       'Pruned stale compiled tests without source:',
-      ...filesToPrune.map((file) => `- ${toProjectPath(file, projectDir)}`).sort(compareDeterministically)
+      ...filesToPrune
+        .map((file) => `- ${toProjectPath(file, projectDir)}`)
+        .sort(compareDeterministically)
     ].join('\n'));
   }
 

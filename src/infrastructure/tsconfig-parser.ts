@@ -27,11 +27,7 @@ function isJsonObject(value: unknown): value is Record<string, unknown> {
 }
 
 /** Attribute validation errors to the selected or inherited file. */
-function invalidConfigError(
-  configFile: string,
-  projectDir: string,
-  detail: string
-): Error {
+function invalidConfigError(configFile: string, projectDir: string, detail: string): Error {
   return new Error(
     `Invalid TypeScript config ${toProjectPath(configFile, projectDir)}: ${detail}`
   );
@@ -238,7 +234,8 @@ class RunnerTsConfigCache extends Map<string, string> {
 
       super.set(key, cachedContents);
       this.retryRequired = true;
-    } catch (error) {
+    }
+    catch (error) {
       if (error instanceof Error) {
         this.validationError = error;
       }
@@ -276,7 +273,8 @@ export function parseRunnerTsConfig(
   for (;;) {
     try {
       return parseTsconfig(configFile, cache);
-    } catch (error) {
+    }
+    catch (error) {
       const validationError = cache.getValidationError();
 
       if (validationError !== undefined) {

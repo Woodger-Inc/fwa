@@ -18,7 +18,10 @@ describe('fwa CLI entrypoint', () => {
     t.after(() => fs.rmSync(projectDir, { recursive: true, force: true }));
     fs.mkdirSync(path.dirname(orphan));
     fs.writeFileSync(orphan, '');
-    fs.writeFileSync(path.join(projectDir, 'tsconfig.json'), '{"compilerOptions":{"outDir":"dist"}}');
+    fs.writeFileSync(
+      path.join(projectDir, 'tsconfig.json'),
+      '{"compilerOptions":{"outDir":"dist"}}'
+    );
 
     for (const arg of ['--version', '--check']) {
       const result = spawnSync(process.execPath, [

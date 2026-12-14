@@ -159,9 +159,7 @@ export function assertNodeTestIsolationSupported(
 }
 
 /** Prevent silent loss of requested Node.js flags. */
-export function assertNodeTestExecArgvSupported(
-  nodeVersion: string = process.versions.node
-): void {
+export function assertNodeTestExecArgvSupported(nodeVersion: string = process.versions.node): void {
   if (supportsNodeTestExecArgv(nodeVersion)) {
     return;
   }
