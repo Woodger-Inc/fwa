@@ -15,6 +15,8 @@
   `checkJs` during freshness checks.
 - Updated repository links to `Woodger-Inc/fwa` and removed the explicit
   npm `bugs` URL.
+- Updated `get-tsconfig` to 4.14.7, Oxlint to 1.98.0, and the Node.js 22
+  type definitions to 22.20.8.
 
 ### Upgrade notes
 
