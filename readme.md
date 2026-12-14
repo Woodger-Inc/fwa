@@ -63,6 +63,8 @@ Use `fwa` when a project needs a runner that:
 - [Stale compiled tests](https://github.com/Woodger-Inc/fwa/blob/main/docs/stale-compiled-tests.md)
 - [Public API](https://github.com/Woodger-Inc/fwa/blob/main/docs/api.md)
 
+See the [development policies](https://woodger.org/development) for contributor guidelines.
+
 ## License
 
 Licensed under the [MIT License](LICENSE).
