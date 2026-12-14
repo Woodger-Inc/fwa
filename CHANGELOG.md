@@ -25,6 +25,9 @@
   before pruning.
 - Pruning now rejects an `outDir` that equals or contains `rootDir`. Missing
   outputs detected by `--strict` block all deletions.
+- Pass booleans for `prune` and `strict` in the API and for `allowJs` and
+  `checkJs` in TypeScript configs. Invalid values such as `"false"` now
+  stop preparation before any files are removed.
 - Use the default `process` isolation for cancellation or repeated runs.
   With `isolation: 'none'`, supplying an `AbortSignal` or starting a second
   run in the same process now raises an error.
