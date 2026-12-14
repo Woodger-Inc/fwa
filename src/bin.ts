@@ -18,6 +18,7 @@ import process from 'node:process';
 import { runCli } from './bootstrap/cli';
 import { previewSuite, runSuite } from './index';
 
+/** Read the installed package version only for a version request. */
 function readPackageVersion(packageFile: string): string {
   const packageJson: unknown = JSON.parse(fs.readFileSync(packageFile, 'utf8'));
   const version = (packageJson as { version?: unknown }).version;

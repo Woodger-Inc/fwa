@@ -1,3 +1,8 @@
+/**
+ * Connects suite operations to project configuration, filesystem and Node.js adapters.
+ * The application owns test selection. Only the compatibility runner sets process exit codes.
+ */
+
 import path from 'node:path';
 import process from 'node:process';
 
@@ -120,6 +125,7 @@ export function prepareSuite(options: SuitePreparationOptions): SuitePlan {
   return prepareSuiteUseCase(resolveSuiteOptions(options), preparationDependencies);
 }
 
+/** Represent an empty selection without starting a native test stream. */
 function createEmptySuiteResult(testFiles: readonly string[]): SuiteRunResult {
   return {
     status: 'empty',
@@ -161,6 +167,7 @@ function assertAsyncOptions(options: SuiteExecutionOptions): void {
   }
 }
 
+/** Resolve native defaults for an already prepared plan. */
 function resolveExecutionOptions(
   options: SuiteExecutionOptions
 ): Required<Pick<SuiteExecutionOptions, 'isolation' | 'nodeArgs'>>
@@ -199,6 +206,7 @@ export async function runPreparedSuite(
   return result;
 }
 
+/** Translate native results into suite status without modifying process state. */
 async function executePlan(
   plan: SuitePlan,
   executionOptions: ReturnType<typeof resolveExecutionOptions>

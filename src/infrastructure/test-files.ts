@@ -1,3 +1,9 @@
+/**
+ * Walks the filesystem and matches compiled tests to project sources.
+ * Inspection produces a deletion plan. Only checkCompiledTests applies it.
+ * The application supplies selection rules and owns execution order.
+ */
+
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -11,9 +17,8 @@ import { toProjectPath } from './project-path';
 
 type TestFilePair = { compiled: string; source: string };
 
+/** Sort by code unit so filesystem traversal is independent of locale. */
 function compareDeterministically(left: string, right: string): number {
-  // Relational comparison has a fixed code-unit order, while localeCompare
-  // can produce different test order on machines with different locales.
   if (left < right) {
     return -1;
   }
@@ -114,6 +119,7 @@ function collectTestFilesByExtension(
   }
 }
 
+/** Include JavaScript inputs only when enabled by the project. */
 function enabledSources(mapping: TestFileExtensionPair, allowJs = false): readonly TestExtension[] {
   return allowJs ? mapping.sources : mapping.sources.filter((source) => (
     source !== mapping.compiled && !source.endsWith('.jsx')
@@ -157,6 +163,7 @@ function findSourceTest(
   return undefined;
 }
 
+/** Distinguish a missing directory from other filesystem failures. */
 function isFileNotFoundError(error: unknown): boolean {
   return (
     error instanceof Error
@@ -165,6 +172,7 @@ function isFileNotFoundError(error: unknown): boolean {
   );
 }
 
+/** Require a strict descendant and reject paths on other volumes. */
 function isInside(parent: string, directory: string): boolean {
   const relative = path.relative(parent, directory);
 
@@ -174,6 +182,7 @@ function isInside(parent: string, directory: string): boolean {
     && !path.isAbsolute(relative);
 }
 
+/** Check real paths so symlinks cannot bypass output directory restrictions. */
 function assertPruneDirectory({ distDir, sourceDir, projectDir }: CompiledTestCheckOptions): void {
   const realDistDir = fs.realpathSync(distDir);
   const realProjectDir = fs.realpathSync(projectDir);
@@ -322,6 +331,7 @@ export function inspectCompiledTests(
   };
 }
 
+/** Render sorted project-relative paths for rebuild diagnostics. */
 function formatFilePairs(pairs: readonly TestFilePair[], projectDir: string): string {
   return pairs
     .map(({ compiled, source }) => (

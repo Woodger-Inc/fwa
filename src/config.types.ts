@@ -1,4 +1,9 @@
 /**
+ * Defines the runner configuration contract for test extensions and Node.js defaults.
+ * The values live in config.ts and project-specific options are resolved by bootstrap.
+ */
+
+/**
  * Compiled JavaScript test file extensions supported by the runner.
  */
 export type CompiledTestExtension = `.${'test' | 'spec'}.${'js' | 'mjs' | 'cjs'}`;

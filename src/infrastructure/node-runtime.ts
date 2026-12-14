@@ -1,3 +1,8 @@
+/**
+ * Checks explicit runner options against the current Node.js runtime before execution.
+ * The test adapter starts streams and bootstrap decides when to prepare files.
+ */
+
 import process from 'node:process';
 
 import {
@@ -54,6 +59,7 @@ const flagsWithSeparateValues = new Set([
   '--max-old-space-size', '--stack-trace-limit', '--unhandled-rejections'
 ]);
 
+/** Reject flags that replace the test file as the child process entrypoint. */
 function assertTestEntryPoint(nodeArgs: readonly string[]): void {
   // node:test appends execArgv to the parent's flags, so setting it cannot
   // override an inline script inherited from the caller.
@@ -84,6 +90,7 @@ function assertTestEntryPoint(nodeArgs: readonly string[]): void {
   }
 }
 
+/** Read the numeric release components used for capability checks. */
 function parseNodeVersion(version: string): NodeVersion {
   const [, major, minor, patch] = /^v?(\d+)\.(\d+)\.(\d+)/.exec(version) ?? [];
 
@@ -102,6 +109,7 @@ function parseNodeVersion(version: string): NodeVersion {
   };
 }
 
+/** Compare release components in order, including patch-level requirements. */
 function isNodeVersionAtLeast(version: string, minimum: NodeVersion): boolean {
   const current = parseNodeVersion(version);
 
@@ -116,6 +124,7 @@ function isNodeVersionAtLeast(version: string, minimum: NodeVersion): boolean {
   return current.patch >= minimum.patch;
 }
 
+/** Render a release threshold for capability errors. */
 function formatNodeVersion(version: NodeVersion): string {
   return [
     version.major,
@@ -124,14 +133,17 @@ function formatNodeVersion(version: NodeVersion): string {
   ].join('.');
 }
 
+/** Identify runtimes that honor the explicit isolation option. */
 export function supportsNodeTestIsolation(nodeVersion: string = process.versions.node): boolean {
   return isNodeVersionAtLeast(nodeVersion, nodeTestIsolationVersion);
 }
 
+/** Identify runtimes that forward execArgv to child test processes. */
 export function supportsNodeTestExecArgv(nodeVersion: string = process.versions.node): boolean {
   return isNodeVersionAtLeast(nodeVersion, nodeTestExecArgvVersion);
 }
 
+/** Fail when the selected isolation mode would be ignored. */
 export function assertNodeTestIsolationSupported(
   nodeVersion: string = process.versions.node
 ): void {
@@ -146,6 +158,7 @@ export function assertNodeTestIsolationSupported(
   );
 }
 
+/** Prevent silent loss of requested Node.js flags. */
 export function assertNodeTestExecArgvSupported(
   nodeVersion: string = process.versions.node
 ): void {
@@ -160,6 +173,7 @@ export function assertNodeTestExecArgvSupported(
   );
 }
 
+/** Validate explicit settings while preserving defaults on older runtimes. */
 export function assertExplicitNodeTestOptionsSupported(
   options: ExplicitNodeTestOptions,
   nodeVersion: string = process.versions.node

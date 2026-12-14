@@ -1,3 +1,8 @@
+/**
+ * Defines the suite contracts and coordinates discovery, selection and preparation.
+ * Bootstrap supplies filesystem operations, execution and process status through ports.
+ */
+
 import { defaultRunnerConfig, type SuiteReporter } from '../config';
 import type { TestExtension, TestIsolation } from '../config.types';
 
@@ -258,6 +263,7 @@ export function discoverSuiteFiles(
   dependencies.assertDirectory(options.sourceDir, 'sourceDir', options.projectDir);
 
   const runner = dependencies.resolvePath(options.runnerFile);
+  /** Apply the same runner exclusion and path filters to existing and expected outputs. */
   const selectsOutput = (file: string): boolean => {
     if (dependencies.resolvePath(file) === runner) {
       return false;

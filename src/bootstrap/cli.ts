@@ -1,3 +1,8 @@
+/**
+ * Interprets CLI arguments and formats previews and diagnostics.
+ * The entrypoint supplies process I/O and delegates project access to the suite bootstrap.
+ */
+
 import {
   defaultRunnerConfig,
   isSuiteReporter,
@@ -28,6 +33,7 @@ type RunCliDependencies = {
   writeStdout(message: string): void;
 };
 
+/** Describe standalone commands and options up to the Node argument boundary. */
 function renderHelp(): string {
   return [
     'Usage: fwa [project-root] [options]',
@@ -50,6 +56,7 @@ function renderHelp(): string {
   ].join('\n');
 }
 
+/** Keep CLI diagnostics readable even when a dependency throws a non-Error value. */
 function formatThrownError(error: unknown): string {
   if (error instanceof Error) {
     return error.message;
@@ -60,6 +67,7 @@ function formatThrownError(error: unknown): string {
 
 type PreviewMode = '--list' | '--dry-run';
 
+/** Keep lists machine-readable by sending their diagnostics to stderr. */
 function reportPreview(
   preview: SuitePreview,
   mode: PreviewMode,
@@ -104,6 +112,7 @@ function reportPreview(
   dependencies.setExitCode(preview.exitCode);
 }
 
+/** Separate runner options from the flags forwarded unchanged to Node.js. */
 function parseSuiteArgs(options: RunCliOptions): {
   suite: SuiteRunnerOptions;
   preview: PreviewMode | undefined;
@@ -126,6 +135,7 @@ function parseSuiteArgs(options: RunCliOptions): {
   }
 
   const tokens = args.values();
+  /** Consume one value without swallowing a subsequent option. */
   function readValue(flag: string): string {
     const value = tokens.next().value;
     if (!value?.trim() || value.startsWith('-')) {
@@ -218,6 +228,7 @@ function parseSuiteArgs(options: RunCliOptions): {
   return { suite, preview };
 }
 
+/** Dispatch one command and map synchronous failures to a diagnostic and exit code. */
 export function runCli(
   options: RunCliOptions,
   dependencies: RunCliDependencies

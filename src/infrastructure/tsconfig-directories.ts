@@ -1,3 +1,8 @@
+/**
+ * Resolves the selected config into directories and an optional source matcher.
+ * The parser handles inheritance and validation. Test discovery uses the resolved paths.
+ */
+
 import fs from 'node:fs';
 import path from 'node:path';
 import { createFilesMatcher } from 'get-tsconfig';
@@ -5,13 +10,6 @@ import { createFilesMatcher } from 'get-tsconfig';
 import { defaultRunnerConfig } from '../config';
 import { toProjectPath } from './project-path';
 import { parseRunnerTsConfig } from './tsconfig-parser';
-
-/**
- * Resolves TypeScript project config into source and output directories.
- *
- * The dedicated config parser keeps the consumer's TypeScript package and
- * compiler version outside the runner dependency graph.
- */
 
 /**
  * Source and output directories resolved from TypeScript config.
@@ -34,6 +32,7 @@ function isFile(file: string): boolean {
   }
 }
 
+/** Recognize directory arguments that need the default config filename. */
 function isDirectory(directory: string): boolean {
   try {
     return fs.statSync(directory).isDirectory();

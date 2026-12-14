@@ -1,3 +1,8 @@
+/**
+ * Normalizes project-relative paths for diagnostics and test selection.
+ * Filesystem access and decisions about which paths to include belong to callers.
+ */
+
 import path from 'node:path';
 
 /**

@@ -1,3 +1,8 @@
+/**
+ * Validates project JSONC and resolves inherited runner settings through get-tsconfig.
+ * Directory resolution belongs to the caller. The project compiler checks unrelated options.
+ */
+
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseTsconfig, type TsConfigJsonResolved } from 'get-tsconfig';
@@ -16,10 +21,12 @@ const directoryOptionNames = [
   'outDir'
 ] as const;
 
+/** Exclude arrays and null before reading configuration properties. */
 function isJsonObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+/** Attribute validation errors to the selected or inherited file. */
 function invalidConfigError(
   configFile: string,
   projectDir: string,
@@ -30,6 +37,7 @@ function invalidConfigError(
   );
 }
 
+/** Parse JSONC and preserve offsets in files with a byte order mark. */
 function parseJsonConfigObject(
   contents: string,
   configFile: string,
@@ -63,6 +71,7 @@ function parseJsonConfigObject(
   return config;
 }
 
+/** Retain only the options needed for discovery and source matching. */
 function sanitizeTsConfig(
   config: Record<string, unknown>,
   configFile: string,
@@ -156,6 +165,7 @@ function sanitizeTsConfig(
   return JSON.stringify(sanitizedConfig);
 }
 
+/** Recognize UTF-8 file reads in the pinned resolver cache format. */
 function configFileFromCacheKey(key: string): string | undefined {
   if (
     !key.startsWith(readFileCacheKeyPrefix)
@@ -183,6 +193,7 @@ class RunnerTsConfigCache extends Map<string, string> {
   private validationError: Error | undefined = undefined;
   private readonly resolvedSelectedConfigFile: string;
 
+  /** Seed the cache with validated content before resolving inherited paths. */
   public constructor(
     selectedConfigFile: string,
     private readonly projectDir: string,
@@ -207,6 +218,7 @@ class RunnerTsConfigCache extends Map<string, string> {
     );
   }
 
+  /** Intercept inherited files and retry resolution with validated cache entries. */
   public override set(key: string, value: string): this {
     const configFile = configFileFromCacheKey(key);
 
@@ -238,6 +250,7 @@ class RunnerTsConfigCache extends Map<string, string> {
     throw new Error('Retry TypeScript config resolution');
   }
 
+  /** Consume the retry request so unrelated resolver errors propagate. */
   public takeRetryRequired(): boolean {
     const retryRequired = this.retryRequired;
 
@@ -246,11 +259,13 @@ class RunnerTsConfigCache extends Map<string, string> {
     return retryRequired;
   }
 
+  /** Recover validation failures that the resolver may wrap or suppress. */
   public getValidationError(): Error | undefined {
     return this.validationError;
   }
 }
 
+/** Retry only when a new validated file has entered the resolver cache. */
 export function parseRunnerTsConfig(
   configFile: string,
   projectDir: string,
