@@ -1,6 +1,11 @@
 import process from 'node:process';
 
-import { isSuiteReporter, isValidConcurrency, type SuiteReporter } from '../config';
+import {
+  isSuiteReporter,
+  isTestIsolation,
+  isValidConcurrency,
+  type SuiteReporter
+} from '../config';
 import type { TestIsolation } from '../config.types';
 
 /**
@@ -167,14 +172,26 @@ export function assertExplicitNodeTestOptionsSupported(
   }
 
   if (options.isolation !== undefined) {
+    if (!isTestIsolation(options.isolation)) {
+      throw new TypeError('isolation must be "process" or "none".');
+    }
+
     assertNodeTestIsolationSupported(nodeVersion);
   }
 
-  if (options.nodeArgs !== undefined && options.nodeArgs.length > 0) {
-    assertNodeTestExecArgvSupported(nodeVersion);
+  const { nodeArgs } = options;
+
+  if (nodeArgs !== undefined) {
+    if (!Array.isArray(nodeArgs) || !nodeArgs.every((arg) => typeof arg === 'string')) {
+      throw new TypeError('nodeArgs must be an array of strings.');
+    }
+
+    if (nodeArgs.length > 0) {
+      assertNodeTestExecArgvSupported(nodeVersion);
+    }
   }
 
   if (options.isolation !== 'none') {
-    assertTestEntryPoint(options.nodeArgs ?? []);
+    assertTestEntryPoint(nodeArgs ?? []);
   }
 }

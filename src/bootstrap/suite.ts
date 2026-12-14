@@ -41,21 +41,33 @@ export function resolveSuiteOptions(
   options: SuiteRunnerOptions
 ): ResolvedSuiteRunnerOptions {
   const projectDir = path.resolve(options.projectDir);
-  if (options.strict !== undefined && typeof options.strict !== 'boolean') {
-    throw new TypeError('strict must be a boolean.');
+  const { prune, strict, runnerFile, log } = options;
+
+  for (const [name, value] of Object.entries({ prune, strict })) {
+    if (value !== undefined && typeof value !== 'boolean') {
+      throw new TypeError(`${name} must be a boolean.`);
+    }
+  }
+
+  if (runnerFile !== undefined && typeof runnerFile !== 'string') {
+    throw new TypeError('runnerFile must be a string.');
+  }
+
+  if (log !== undefined && typeof log !== 'function') {
+    throw new TypeError('log must be a function.');
   }
 
   const tsConfigDirectories = readTsConfigDirectories(
     projectDir,
     options.tsConfigPath,
-    options.strict
+    strict
   );
 
   const resolvedOptions: ResolvedSuiteRunnerOptions = {
     projectDir,
     ...tsConfigDirectories,
-    runnerFile: options.runnerFile ?? __filename,
-    prune: options.prune ?? defaultRunnerConfig.pruneStaleCompiledTests,
+    runnerFile: runnerFile ?? __filename,
+    prune: prune ?? defaultRunnerConfig.pruneStaleCompiledTests,
     isolation: options.isolation ?? defaultRunnerConfig.nodeTest.defaultIsolation,
     nodeArgs: options.nodeArgs ?? defaultRunnerConfig.nodeTest.defaultNodeArgs
   };
@@ -75,8 +87,8 @@ export function resolveSuiteOptions(
     throw new Error('Node args cannot be used with isolation "none".');
   }
 
-  if (options.log !== undefined) {
-    resolvedOptions.log = options.log;
+  if (log !== undefined) {
+    resolvedOptions.log = log;
   }
 
   return resolvedOptions;
@@ -126,6 +138,29 @@ function createEmptySuiteResult(testFiles: readonly string[]): SuiteRunResult {
   };
 }
 
+/** Check caller-provided hooks before preparation can remove any files. */
+function assertAsyncOptions(options: SuiteExecutionOptions): void {
+  assertExplicitNodeTestOptionsSupported(options);
+
+  const { onEvent, output, signal } = options;
+
+  if (onEvent !== undefined && typeof onEvent !== 'function') {
+    throw new TypeError('onEvent must be a function.');
+  }
+
+  if (output !== undefined && (
+    typeof output?.write !== 'function'
+    || typeof output.on !== 'function'
+    || typeof output.removeListener !== 'function'
+  )) {
+    throw new TypeError('output must provide write, on and removeListener methods.');
+  }
+
+  if (signal !== undefined && !(signal instanceof AbortSignal)) {
+    throw new TypeError('signal must be an AbortSignal.');
+  }
+}
+
 function resolveExecutionOptions(
   options: SuiteExecutionOptions
 ): Required<Pick<SuiteExecutionOptions, 'isolation' | 'nodeArgs'>>
@@ -154,7 +189,7 @@ export async function runPreparedSuite(
   plan: SuitePlan,
   options: SuiteExecutionOptions = {}
 ): Promise<SuiteRunResult> {
-  assertExplicitNodeTestOptionsSupported(options);
+  assertAsyncOptions(options);
 
   const result = executePlan(plan, resolveExecutionOptions(options));
   if (options.reporter === 'json' && options.output !== undefined) {
@@ -197,7 +232,7 @@ async function executePlan(
 export async function runSuiteAsync(
   options: AsyncSuiteRunnerOptions
 ): Promise<SuiteRunResult> {
-  assertExplicitNodeTestOptionsSupported(options);
+  assertAsyncOptions(options);
   assertInProcessRunAvailable(options.isolation, options.signal);
 
   const plan = prepareSuite(options);

@@ -11,6 +11,7 @@ import {
   prepareSuite,
   previewSuite,
   runPreparedSuite,
+  runSuite,
   runSuiteAsync,
   type SuiteRunResult
 } from './index';
@@ -284,6 +285,48 @@ test('JSON output honors caller ownership and reports write errors for empty pla
   }), /JSON output failed/);
   assert.equal(process.exitCode, code);
 });
+
+for (const [name, value] of [
+  ['prune', 'false'],
+  ['prune', null],
+  ['strict', 'true'],
+  ['log', 123],
+  ['runnerFile', null]
+] as const) {
+  test(`rejects invalid ${name} (${JSON.stringify(value)}) before preparation can prune`, (t) => {
+    const { projectDir, write } = createProject(t);
+    write('src/file.ts');
+    const orphan = write('dist/old.test.js');
+    const options = { projectDir, prune: true, [name]: value };
+
+    assert.throws(() => prepareSuite(options), new RegExp(name));
+    assert.ok(fs.existsSync(orphan));
+    assert.throws(() => previewSuite(options), new RegExp(name));
+  });
+}
+
+for (const [name, value] of [
+  ['isolation', 'wrong'],
+  ['nodeArgs', '--check'],
+  ['nodeArgs', [42]],
+  ['onEvent', false],
+  ['output', { write: () => true }],
+  ['signal', {}]
+] as const) {
+  test(`rejects invalid ${name} before execution can prune (${JSON.stringify(value)})`, async (t) => {
+    const { projectDir, write } = createProject(t);
+    write('src/file.ts');
+    const orphan = write('dist/old.test.js');
+    const options = { projectDir, prune: true, [name]: value };
+
+    if (name === 'isolation' || name === 'nodeArgs') {
+      assert.throws(() => runSuite(options), new RegExp(name));
+    }
+
+    await assert.rejects(runSuiteAsync(options), new RegExp(name));
+    assert.ok(fs.existsSync(orphan));
+  });
+}
 
 test('rejects invalid execution settings before any pruning', async (t) => {
   const { projectDir, write, cli } = createProject(t);

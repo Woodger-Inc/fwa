@@ -1,5 +1,9 @@
-import { defaultRunnerConfig, isSuiteReporter, isValidConcurrency } from '../config';
-import type { TestIsolation } from '../config.types';
+import {
+  defaultRunnerConfig,
+  isSuiteReporter,
+  isTestIsolation,
+  isValidConcurrency
+} from '../config';
 import type { SuitePreparationOptions, SuitePreview, SuiteRunnerOptions } from '../application/run-suite';
 import { toProjectPath } from '../infrastructure/project-path';
 
@@ -44,10 +48,6 @@ function renderHelp(): string {
     '  -v, --version            Show version.',
     ''
   ].join('\n');
-}
-
-function isTestIsolation(value: string): value is TestIsolation {
-  return value === 'process' || value === 'none';
 }
 
 function formatThrownError(error: unknown): string {

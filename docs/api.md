@@ -190,7 +190,9 @@ constrain the consuming project's `typescript` package.
 
 ## Pruning
 
-Use `prune` to remove compiled tests whose source files no longer exist:
+Set `prune` to the boolean `true` to remove compiled tests whose source files
+no longer exist. JavaScript callers must convert string settings explicitly.
+For example, passing the string `"false"` raises a type error before pruning.
 
 ```ts
 import { runSuite } from 'fwa';

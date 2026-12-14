@@ -1,7 +1,11 @@
-import type { RunnerConfig } from './config.types';
+import type { RunnerConfig, TestIsolation } from './config.types';
 
 const suiteReporters = ['spec', 'tap', 'junit', 'json'] as const;
 export type SuiteReporter = typeof suiteReporters[number];
+
+export function isTestIsolation(value: unknown): value is TestIsolation {
+  return value === 'process' || value === 'none';
+}
 
 export function isSuiteReporter(value: unknown): value is SuiteReporter {
   return suiteReporters.some((reporter) => reporter === value);
