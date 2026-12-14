@@ -56,7 +56,7 @@ type NativeTestResultEvent = {
     };
     type?: string;
   };
-  nesting?: number;
+  nesting: number;
   skip?: string | boolean;
   todo?: string | boolean;
 };
@@ -149,8 +149,74 @@ function createEmptyCounts(): SuiteTestCounts {
   };
 }
 
-function eventData(data: object): Readonly<Record<string, unknown>> {
-  return data as Readonly<Record<string, unknown>>;
+/* Native event payloads vary by Node.js version. Only inspect fields used by the runner. */
+function isEventData(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isNativeTestResult(value: unknown): value is NativeTestResultEvent {
+  if (!isEventData(value)) {
+    return false;
+  }
+
+  const { nesting, skip, todo, details } = value;
+
+  if (typeof nesting !== 'number' || !Number.isSafeInteger(nesting) || nesting < 0) {
+    return false;
+  }
+
+  for (const marker of [skip, todo]) {
+    if (marker !== undefined && typeof marker !== 'string' && typeof marker !== 'boolean') {
+      return false;
+    }
+  }
+
+  if (details === undefined) {
+    return true;
+  }
+
+  if (!isEventData(details)) {
+    return false;
+  }
+
+  const { type, error } = details;
+
+  if (type !== undefined && typeof type !== 'string') {
+    return false;
+  }
+
+  if (error === undefined) {
+    return true;
+  }
+
+  return isEventData(error)
+    && (error['failureType'] === undefined || typeof error['failureType'] === 'string');
+}
+
+function isNativeSummary(value: unknown): value is NativeSummary {
+  if (!isEventData(value) || typeof value['success'] !== 'boolean') {
+    return false;
+  }
+
+  const { counts, duration_ms: duration } = value;
+
+  if (!isEventData(counts) || typeof duration !== 'number' || !Number.isFinite(duration)) {
+    return false;
+  }
+
+  for (const key of ['cancelled', 'failed', 'passed', 'skipped', 'suites', 'tests', 'todo']) {
+    const count = counts[key];
+
+    if (key === 'failed' && count === undefined) {
+      continue;
+    }
+
+    if (typeof count !== 'number' || !Number.isSafeInteger(count) || count < 0) {
+      return false;
+    }
+  }
+
+  return duration >= 0;
 }
 
 function normalizeSummaryCounts(
@@ -295,11 +361,15 @@ export function runNodeTestFiles(
   const testStream = startTestRun(testFiles, isolation, nodeArgs, concurrency);
 
   testStream.on('test:fail', (data) => {
-    const event = data as unknown as NativeTestResultEvent;
+    if (!isNativeTestResult(data)) {
+      dependencies.setExitCode(1);
+      dependencies.reportError(new TypeError('Invalid test:fail event.'));
+      return;
+    }
 
     // node:test reports failed TODO tests through test:fail even though they do
     // not make the native run unsuccessful.
-    if (event.skip === undefined && event.todo === undefined) {
+    if (data.skip === undefined && data.todo === undefined) {
       dependencies.setExitCode(1);
     }
   });
@@ -343,7 +413,7 @@ export async function runNodeTestFilesAsync(
   const resultPromise = new Promise<NodeTestExecutionResult>((resolve, reject) => {
     const fallbackCounts = createEmptyCounts();
     let fallbackTopLevel = 0;
-    let summary: NativeSummary | undefined;
+    let summary: NodeTestExecutionResult | undefined;
     let hasFailure = false;
     let settled = false;
 
@@ -366,11 +436,13 @@ export async function runNodeTestFilesAsync(
         return;
       }
 
+      if (!isEventData(data)) {
+        rejectOnce(new TypeError(`Invalid test:${type} event.`));
+        return;
+      }
+
       try {
-        options.onEvent({
-          type,
-          data: eventData(data)
-        });
+        options.onEvent({ type, data });
       } catch (error) {
         rejectOnce(error);
       }
@@ -382,10 +454,8 @@ export async function runNodeTestFilesAsync(
       }
 
       const success = summary?.success ?? !hasFailure;
-      const counts = summary === undefined
-        ? { ...fallbackCounts }
-        : normalizeSummaryCounts(summary);
-      const durationMs = summary?.duration_ms
+      const counts = summary?.counts ?? { ...fallbackCounts };
+      const durationMs = summary?.durationMs
         ?? performance.now() - startedAt;
       const result = {
         success,
@@ -413,33 +483,38 @@ export async function runNodeTestFilesAsync(
       resolve(result);
     };
 
-    testStream.on('test:pass', (data) => {
-      const event = data as unknown as NativeTestResultEvent;
+    const recordResult = (type: 'pass' | 'fail', data: unknown): void => {
+      if (!isNativeTestResult(data)) {
+        rejectOnce(new TypeError(`Invalid test:${type} event.`));
+        return;
+      }
 
-      if (event.nesting === 0) {
+      if (data.nesting === 0) {
         fallbackTopLevel += 1;
       }
 
-      recordFallbackResult(fallbackCounts, event, true);
-      notify('pass', data);
-    });
-
-    testStream.on('test:fail', (data) => {
-      const event = data as unknown as NativeTestResultEvent;
-
-      if (event.nesting === 0) {
-        fallbackTopLevel += 1;
-      }
-
-      if (recordFallbackResult(fallbackCounts, event, false)) {
+      if (recordFallbackResult(fallbackCounts, data, type === 'pass')) {
         hasFailure = true;
       }
 
-      notify('fail', data);
-    });
+      notify(type, data);
+    };
+
+    testStream.on('test:pass', (data) => recordResult('pass', data));
+    testStream.on('test:fail', (data) => recordResult('fail', data));
 
     testStream.on('test:summary', (data) => {
-      summary = data as unknown as NativeSummary;
+      if (!isNativeSummary(data)) {
+        rejectOnce(new TypeError('Invalid test:summary event.'));
+        return;
+      }
+
+      summary = {
+        counts: normalizeSummaryCounts(data),
+        durationMs: data.duration_ms,
+        success: data.success
+      };
+
       notify('summary', data);
     });
 

@@ -242,7 +242,8 @@ payload. With process isolation, Node.js versions that provide native summary
 events can emit a per-file summary followed by a cumulative summary. On
 supported runtimes without native summary events, `fwa` emits one compatible
 cumulative summary when execution ends and measures the elapsed duration
-itself. An exception thrown by `onEvent` rejects the suite promise.
+itself. A malformed native test result or summary rejects the suite promise,
+as does an exception thrown by `onEvent`.
 
 ## Runner File Exclusion
 
