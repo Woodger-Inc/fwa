@@ -65,6 +65,4 @@ Use `fwa` when a project needs a runner that:
 
 See the [development policies](https://woodger.org/development) for contributor guidelines.
 
-## License
-
 Licensed under the [MIT License](LICENSE).
