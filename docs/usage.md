@@ -124,6 +124,31 @@ Both modes leave files untouched and skip execution. Use one mode per
 invocation. The exit code is 1 if validation blocks the run or if no
 runnable tests would remain.
 
+## Parallelism and reporters
+
+```sh
+fwa --concurrency 4
+fwa --reporter tap
+fwa --reporter junit > results.xml
+fwa --strict --reporter json > results.json
+fwa --strict --dry-run --reporter json > preview.json
+```
+
+By default, Node.js chooses how many test files to run concurrently.
+With process isolation, `--concurrency` limits parallel child processes.
+Use a positive integer, or `1` for sequential execution.
+
+The default reporter is `spec`. The `tap` and `junit` reporters use the native
+Node.js formats. The `json` reporter writes a single [`SuiteRunResult`](api.md#execution-output)
+to stdout, including for failed and empty runs. Either preview mode with
+`--reporter json` writes a [`SuitePreview`](api.md#selection-and-preview).
+TAP and JUnit require execution.
+
+The CLI sends preparation diagnostics to stderr. If preparation fails before
+a run starts, the CLI exits with code 1 without a test report. Use the
+default process isolation for machine-readable output. Tests running with
+`--isolation none` share stdout with the reporter.
+
 ## Options
 
 ```text
@@ -137,6 +162,8 @@ Options:
   --exclude <text>         Exclude test paths containing text.
   --list                   List selected files without running or pruning.
   --dry-run                Preview validation and pruning without changes.
+  --concurrency <n>        Limit parallel test processes. Default: auto.
+  --reporter <name>        spec (default), tap, junit, or json.
   -i, --isolation <mode>   Test isolation: process or none. Default: process.
   --node-args <args...>    Pass remaining args to Node test processes.
   -h, --help               Show help.

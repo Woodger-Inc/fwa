@@ -2,14 +2,16 @@ import { performance } from 'node:perf_hooks';
 import { Writable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { run, type RunOptions } from 'node:test';
-import { spec } from 'node:test/reporters';
+import { junit, spec, tap } from 'node:test/reporters';
 
 import type {
   SuiteEvent,
+  SuiteExecutionOptions,
   SuiteOutput,
+  SuiteRunResult,
   SuiteTestCounts
 } from '../application/run-suite';
-import { defaultRunnerConfig } from '../config';
+import { defaultRunnerConfig, type SuiteReporter } from '../config';
 import type { TestIsolation } from '../config.types';
 import {
   assertNodeTestExecArgvSupported,
@@ -23,11 +25,9 @@ export type RunNodeTestFilesDependencies = {
   setExitCode(code: number): void;
 };
 
-export type RunNodeTestFilesAsyncOptions = {
-  output?: SuiteOutput;
-  onEvent?: (event: SuiteEvent) => void;
-  signal?: AbortSignal;
-};
+export type RunNodeTestFilesAsyncOptions = Omit<SuiteExecutionOptions, 'isolation' | 'nodeArgs'>;
+
+const nativeReporters = { spec, tap, junit };
 
 export type NodeTestExecutionResult = {
   success: boolean;
@@ -92,10 +92,11 @@ function startTestRun(
   testFiles: string[],
   isolation: TestIsolation,
   nodeArgs: readonly string[],
+  concurrency?: number,
   signal?: AbortSignal
 ): ReturnType<typeof run> {
   assertInProcessRunAvailable(isolation, signal);
-  const stream = run(createRunOptions(testFiles, isolation, nodeArgs, signal));
+  const stream = run(createRunOptions(testFiles, isolation, nodeArgs, concurrency, signal));
 
   if (isolation === 'none') {
     inProcessRunStarted = true;
@@ -108,11 +109,12 @@ function createRunOptions(
   testFiles: string[],
   isolation: TestIsolation,
   nodeArgs: readonly string[],
+  concurrency?: number,
   signal?: AbortSignal
 ): RunOptions {
   const runOptions: RunOptions = {
     files: testFiles,
-    concurrency: defaultRunnerConfig.nodeTest.concurrency
+    concurrency: concurrency ?? defaultRunnerConfig.nodeTest.concurrency
   };
 
   // Older supported Node.js versions ignore newer run() options. Keep the
@@ -259,6 +261,23 @@ function createOutputForwarder(output: SuiteOutput): {
   };
 }
 
+/** Write one normalized summary using the same caller-owned output contract. */
+export async function writeJsonReport(
+  output: SuiteOutput,
+  result: Promise<SuiteRunResult>
+): Promise<SuiteRunResult> {
+  const forwarder = createOutputForwarder(output);
+
+  try {
+    await pipeline(async function* () {
+      yield `${JSON.stringify(await result)}\n`;
+    }, forwarder.stream);
+    return await result;
+  } finally {
+    forwarder.dispose();
+  }
+}
+
 /**
  * Runs compiled JS tests through the native Node.js test runner.
  *
@@ -269,9 +288,11 @@ export function runNodeTestFiles(
   testFiles: string[],
   isolation: TestIsolation,
   nodeArgs: readonly string[],
-  dependencies: RunNodeTestFilesDependencies
+  dependencies: RunNodeTestFilesDependencies,
+  reporter: Exclude<SuiteReporter, 'json'> = 'spec',
+  concurrency?: number
 ): void {
-  const testStream = startTestRun(testFiles, isolation, nodeArgs);
+  const testStream = startTestRun(testFiles, isolation, nodeArgs, concurrency);
 
   testStream.on('test:fail', (data) => {
     const event = data as unknown as NativeTestResultEvent;
@@ -289,7 +310,7 @@ export function runNodeTestFiles(
   });
 
   testStream
-    .compose(spec)
+    .compose(nativeReporters[reporter])
     .on('error', (error) => {
       dependencies.setExitCode(1);
       dependencies.reportError(error);
@@ -315,6 +336,7 @@ export async function runNodeTestFilesAsync(
     testFiles,
     isolation,
     nodeArgs,
+    options.concurrency,
     options.signal
   );
   let rejectExecution: ((error: unknown) => void) | undefined;
@@ -433,7 +455,9 @@ export async function runNodeTestFilesAsync(
     testStream.once('end', resolveResult);
   });
 
-  if (options.output === undefined) {
+  // JSON is emitted once from the normalized result, including on older
+  // Node.js versions without native summary events.
+  if (options.output === undefined || options.reporter === 'json') {
     testStream.resume();
 
     try {
@@ -447,7 +471,7 @@ export async function runNodeTestFilesAsync(
   let reporter: ReturnType<typeof testStream.compose>;
 
   try {
-    reporter = testStream.compose(spec);
+    reporter = testStream.compose(nativeReporters[options.reporter ?? 'spec']);
   } catch (error) {
     const executionError = toError(error);
 

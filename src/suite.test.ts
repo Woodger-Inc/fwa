@@ -4,9 +4,16 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
+import { Writable } from 'node:stream';
 import { test, type TestContext } from 'node:test';
 
-import { prepareSuite, previewSuite } from './index';
+import {
+  prepareSuite,
+  previewSuite,
+  runPreparedSuite,
+  runSuiteAsync,
+  type SuiteRunResult
+} from './index';
 
 function createProject(t: TestContext) {
   const projectDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fwa-suite-'));
@@ -188,4 +195,132 @@ test('invalid preview and selection options fail before pruning', (t) => {
   }
   assert.throws(() => prepareSuite({ projectDir, filter: ' ', prune: true }), /non-empty/);
   assert.ok(fs.existsSync(orphan));
+});
+
+test('JSON reports distinguish passed, failed and empty selections', (t) => {
+  const { write, cli } = createProject(t);
+  write('src/good.test.ts');
+  write('src/bad.test.ts');
+  write('dist/good.test.js', "console.log('test output'); require('node:test').test('ok', () => {});");
+  write('dist/bad.test.js', "require('node:test').test('bad', () => { throw Error('expected'); });");
+  write('dist/good-old.test.js');
+
+  const pass = cli('--filter', 'good', '--prune', '--reporter', 'json');
+  assert.equal(pass.status, 0, pass.stderr);
+  assert.match(pass.stderr, /Pruned/);
+  const passed = JSON.parse(pass.stdout) as SuiteRunResult;
+  assert.equal(passed.status, 'passed');
+  assert.equal(passed.counts.passed, 1);
+  assert.equal(passed.exitCode, 0);
+
+  const fail = cli('--concurrency', '1', '--reporter', 'json');
+  assert.equal(fail.status, 1);
+  const failed = JSON.parse(fail.stdout) as SuiteRunResult;
+  assert.equal(failed.status, 'failed');
+  assert.equal(failed.exitCode, 1);
+  assert.equal(failed.counts.failed, 1);
+  assert.equal(failed.counts.passed, 1);
+  assert.equal(failed.testFiles.length, 2);
+
+  const empty = cli('--filter', 'missing', '--reporter', 'json');
+  assert.equal(empty.status, 1);
+  assert.equal((JSON.parse(empty.stdout) as SuiteRunResult).status, 'empty');
+});
+
+test('JSON preview reports missing tests without modifying output', (t) => {
+  const { projectDir, write, cli } = createProject(t);
+  write('src/missing.spec.cts');
+  const orphan = write('dist/old.test.js');
+  const expected = previewSuite({ projectDir, strict: true, prune: true });
+  for (const mode of ['--list', '--dry-run']) {
+    const result = cli(mode, '--strict', '--prune', '--reporter', 'json');
+    assert.equal(result.status, 1);
+    assert.deepEqual(JSON.parse(result.stdout), expected);
+    assert.ok(fs.existsSync(orphan));
+  }
+});
+
+test('TAP and JUnit preserve test failure exit codes', (t) => {
+  const { write, cli } = createProject(t);
+  write('src/fail.test.ts');
+  write('dist/fail.test.js', "require('node:test').test('failed test', () => { throw Error('expected'); });");
+  const tap = cli('--reporter', 'tap');
+  assert.equal(tap.status, 1, tap.stderr);
+  assert.match(tap.stdout, /^TAP version/);
+  assert.match(tap.stdout, /not ok 1 - failed test/);
+  const junit = cli('--reporter', 'junit');
+  assert.equal(junit.status, 1, junit.stderr);
+  assert.match(junit.stdout, /<testsuites>/);
+  assert.match(junit.stdout, /<failure/);
+  assert.match(junit.stdout, /<\/testsuites>/);
+});
+
+test('JSON output honors caller ownership and reports write errors for empty plans', async (t) => {
+  const { projectDir, write } = createProject(t);
+  write('src/ok.test.ts');
+  write('dist/ok.test.js');
+  const plan = prepareSuite({ projectDir, filter: 'absent' });
+  let written = '';
+  const output = new Writable({
+    write(chunk: Buffer, _encoding, callback) {
+      setImmediate(() => {
+        written += chunk.toString();
+        callback();
+      });
+    }
+  });
+  const code = process.exitCode;
+  const result = await runPreparedSuite(plan, { output, reporter: 'json' });
+  assert.deepEqual(JSON.parse(written), result);
+  assert.equal(output.writableEnded, false);
+  assert.equal(output.listenerCount('error'), 0);
+  const broken = new Writable({
+    write(_chunk, _encoding, callback) {
+      callback(new Error('JSON output failed'));
+    }
+  });
+  await assert.rejects(runPreparedSuite(plan, {
+    output: broken, reporter: 'json'
+  }), /JSON output failed/);
+  assert.equal(process.exitCode, code);
+});
+
+test('rejects invalid execution settings before any pruning', async (t) => {
+  const { projectDir, write, cli } = createProject(t);
+  write('src/ok.test.ts');
+  const orphan = write('dist/old.test.js');
+  for (const args of [
+    ['--concurrency', '0'], ['--concurrency', '1.5'], ['--concurrency', '2e3'],
+    ['--concurrency', '2', '--concurrency', '3'], ['--reporter', 'missing'],
+    ['--reporter', 'tap', '--list'], ['--reporter', 'json', '--reporter', 'spec']
+  ]) {
+    const result = cli('--prune', ...args);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /Option|Preview/);
+  }
+  for (const concurrency of [0, -1, 1.1, Infinity, NaN, 2 ** 32]) {
+    await assert.rejects(runSuiteAsync({ projectDir, prune: true, concurrency }), /concurrency/);
+  }
+  await assert.rejects(runSuiteAsync({
+    projectDir, prune: true, reporter: 'invalid' as 'spec'
+  }), /reporter/);
+  assert.ok(fs.existsSync(orphan));
+});
+
+test('the CLI can serialize test processes with --concurrency 1', (t) => {
+  const { projectDir, write, cli } = createProject(t);
+  for (const name of ['a', 'b']) {
+    write(`src/${name}.test.ts`);
+    write(`dist/${name}.test.js`, `
+      const fs = require('node:fs');
+      require('node:test').test('${name}', async () => {
+        fs.appendFileSync('events', '${name} start\\n');
+        await new Promise(resolve => setTimeout(resolve, 50));
+        fs.appendFileSync('events', '${name} end\\n');
+      });
+    `);
+  }
+  const result = cli('--concurrency', '1');
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(fs.readFileSync(path.join(projectDir, 'events'), 'utf8'), 'a start\na end\nb start\nb end\n');
 });

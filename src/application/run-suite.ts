@@ -1,4 +1,4 @@
-import { defaultRunnerConfig } from '../config';
+import { defaultRunnerConfig, type SuiteReporter } from '../config';
 import type { TestExtension, TestIsolation } from '../config.types';
 
 export type { TestExtension, TestIsolation } from '../config.types';
@@ -118,6 +118,11 @@ export type SuiteRunnerOptions = {
    */
   nodeArgs?: readonly string[];
 
+  /** Maximum number of test files run in parallel with process isolation. */
+  concurrency?: number;
+  /** Defaults to the native spec reporter. */
+  reporter?: SuiteReporter;
+
   log?: Log;
 };
 
@@ -126,7 +131,7 @@ export type SuiteRunnerOptions = {
  */
 export type SuitePreparationOptions = Omit<
   SuiteRunnerOptions,
-  'isolation' | 'nodeArgs'
+  'isolation' | 'nodeArgs' | 'concurrency' | 'reporter'
 >;
 
 /**
@@ -136,6 +141,9 @@ export type SuiteExecutionOptions = {
   /** Use process isolation for repeated runs and cancellation. */
   isolation?: TestIsolation;
   nodeArgs?: readonly string[];
+  concurrency?: number;
+  /** Output is only written when a destination is supplied. */
+  reporter?: SuiteReporter;
   output?: SuiteOutput;
   onEvent?: (event: SuiteEvent) => void;
   /** Requires process isolation. */

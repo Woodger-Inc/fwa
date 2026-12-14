@@ -18,7 +18,8 @@ import {
 import {
   assertInProcessRunAvailable,
   runNodeTestFiles,
-  runNodeTestFilesAsync
+  runNodeTestFilesAsync,
+  writeJsonReport
 } from '../infrastructure/node-test';
 import {
   assertDirectory,
@@ -155,8 +156,18 @@ export async function runPreparedSuite(
 ): Promise<SuiteRunResult> {
   assertExplicitNodeTestOptionsSupported(options);
 
-  const executionOptions = resolveExecutionOptions(options);
+  const result = executePlan(plan, resolveExecutionOptions(options));
+  if (options.reporter === 'json' && options.output !== undefined) {
+    return writeJsonReport(options.output, result);
+  }
 
+  return result;
+}
+
+async function executePlan(
+  plan: SuitePlan,
+  executionOptions: ReturnType<typeof resolveExecutionOptions>
+): Promise<SuiteRunResult> {
   if (plan.testFiles.length === 0) {
     return createEmptySuiteResult(plan.testFiles);
   }
@@ -205,8 +216,30 @@ export function runSuite(options: SuiteRunnerOptions): void {
   assertExplicitNodeTestOptionsSupported(options);
   assertInProcessRunAvailable(options.isolation);
 
+  const resolved = resolveSuiteOptions(options);
+  const warn = (message: string): void => console.warn(message);
+  const { reporter, concurrency } = options;
+
+  if (reporter === 'json') {
+    // Preserve synchronous preparation errors while sharing the JSON result
+    // and summary fallback with the asynchronous API.
+    const plan = prepareSuiteUseCase(resolved, { ...preparationDependencies, warn });
+    if (!plan.testFiles.length) {
+      process.exitCode = 1;
+    }
+    void runPreparedSuite(plan, { ...options, output: process.stdout }).then((result) => {
+      if (result.exitCode) {
+        process.exitCode = result.exitCode;
+      }
+    }, (error: unknown) => {
+      process.exitCode = 1;
+      console.error(error);
+    });
+    return;
+  }
+
   runSuiteUseCase(
-    resolveSuiteOptions(options),
+    resolved,
     {
       ...preparationDependencies,
       runTestFiles: (testFiles, isolation, nodeArgs) => {
@@ -220,13 +253,15 @@ export function runSuite(options: SuiteRunnerOptions): void {
             setExitCode: (code) => {
               process.exitCode = code;
             }
-          }
+          },
+          reporter,
+          concurrency
         );
       },
       setExitCode: (code) => {
         process.exitCode = code;
       },
-      warn: (message) => console.warn(message)
+      warn
     }
   );
 }

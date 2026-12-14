@@ -1,5 +1,17 @@
 import type { RunnerConfig } from './config.types';
 
+const suiteReporters = ['spec', 'tap', 'junit', 'json'] as const;
+export type SuiteReporter = typeof suiteReporters[number];
+
+export function isSuiteReporter(value: unknown): value is SuiteReporter {
+  return suiteReporters.some((reporter) => reporter === value);
+}
+
+export function isValidConcurrency(value: number): boolean {
+  // node:test requires a positive unsigned 32-bit integer.
+  return Number.isInteger(value) && value > 0 && value <= 0xffffffff;
+}
+
 export const defaultRunnerConfig = {
   testFileExtensions: [
     {

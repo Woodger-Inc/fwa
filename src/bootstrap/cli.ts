@@ -1,4 +1,4 @@
-import { defaultRunnerConfig } from '../config';
+import { defaultRunnerConfig, isSuiteReporter, isValidConcurrency } from '../config';
 import type { TestIsolation } from '../config.types';
 import type { SuitePreparationOptions, SuitePreview, SuiteRunnerOptions } from '../application/run-suite';
 import { toProjectPath } from '../infrastructure/project-path';
@@ -36,6 +36,8 @@ function renderHelp(): string {
     '  --exclude <text>         Exclude test paths containing text.',
     '  --list                   List selected files without running or pruning.',
     '  --dry-run                Preview validation and pruning without changes.',
+    '  --concurrency <n>        Limit parallel test processes. Default: auto.',
+    '  --reporter <name>        spec (default), tap, junit, or json.',
     `  -i, --isolation <mode>   Test isolation: process or none. Default: ${defaultRunnerConfig.nodeTest.defaultIsolation}.`,
     '  --node-args <args...>    Pass remaining args to Node test processes.',
     '  -h, --help               Show help.',
@@ -160,6 +162,22 @@ function parseSuiteArgs(options: RunCliOptions): {
       case '--exclude':
         suite.exclude = readValue(flag);
         break;
+      case '--concurrency': {
+        const value = readValue(flag);
+        if (!/^\d+$/.test(value) || !isValidConcurrency(Number(value))) {
+          throw new Error('Option --concurrency expects an integer between 1 and 4294967295.');
+        }
+        suite.concurrency = Number(value);
+        break;
+      }
+      case '--reporter': {
+        const value = readValue(flag);
+        if (!isSuiteReporter(value)) {
+          throw new Error('Option --reporter expects "spec", "tap", "junit" or "json".');
+        }
+        suite.reporter = value;
+        break;
+      }
       case '--list':
       case '--dry-run':
         if (preview !== undefined) {
@@ -193,6 +211,9 @@ function parseSuiteArgs(options: RunCliOptions): {
   if (roots.length > 1) {
     throw new Error(`Unexpected arguments: ${roots.slice(1).join(' ')}`);
   }
+  if (preview !== undefined && (suite.reporter === 'tap' || suite.reporter === 'junit')) {
+    throw new Error('Preview modes support only text or --reporter json.');
+  }
   suite.projectDir = roots[0] ?? options.defaultProjectDir;
   return { suite, preview };
 }
@@ -224,7 +245,13 @@ export function runCli(
     if (preview === undefined) {
       dependencies.runSuite(suite);
     } else {
-      reportPreview(dependencies.previewSuite(suite), preview, dependencies);
+      const result = dependencies.previewSuite(suite);
+      if (suite.reporter === 'json') {
+        dependencies.writeStdout(`${JSON.stringify(result)}\n`);
+        dependencies.setExitCode(result.exitCode);
+      } else {
+        reportPreview(result, preview, dependencies);
+      }
     }
   } catch (error) {
     dependencies.writeStderr(`${formatThrownError(error)}\n`);

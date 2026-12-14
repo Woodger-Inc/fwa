@@ -3,6 +3,7 @@ import { PassThrough, Writable } from 'node:stream';
 import nodeTest, {
   describe,
   test,
+  type RunOptions,
   type TestsStream
 } from 'node:test';
 
@@ -130,6 +131,22 @@ describe('runNodeTestFiles', () => {
 });
 
 describe('runNodeTestFilesAsync', () => {
+  test('forwards explicit and automatic concurrency to the native runner', async (t) => {
+    const values: RunOptions['concurrency'][] = [];
+    t.mock.method(nodeTest, 'run', (options: RunOptions) => {
+      values.push(options.concurrency);
+      const stream = new PassThrough({ objectMode: true });
+      stream.end();
+      return stream as unknown as TestsStream;
+    });
+
+    const files = ['/project/dist/a.test.js', '/project/dist/b.test.js'];
+    await runNodeTestFilesAsync(files, 'process', []);
+    await runNodeTestFilesAsync(files, 'process', [], { concurrency: 1 });
+    await runNodeTestFilesAsync(files, 'process', [], { concurrency: 4 });
+    assert.deepEqual(values, [true, 1, 4]);
+  });
+
   test('returns the native summary', async (t) => {
     const testStream = new PassThrough({ objectMode: true });
     const reporterStream = new PassThrough();

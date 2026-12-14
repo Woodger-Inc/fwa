@@ -45,9 +45,9 @@ if (result.status === 'failed') {
 checks stale output without starting tests or changing `process.exitCode`. It
 returns a `SuitePlan` containing the resolved directories and test-file list.
 Preparation options cover project resolution, selection, validation, pruning,
-runner exclusion, and logging. Execution options such as `isolation` and `nodeArgs` belong
-to `runPreparedSuite`; they are intentionally not accepted by `prepareSuite` or
-stored in the plan.
+runner exclusion, and logging. Execution options such as `isolation`,
+`nodeArgs`, `concurrency`, and `reporter` belong to `runPreparedSuite` and
+stay outside the plan.
 
 `runPreparedSuite` executes the recorded file paths without finding tests again
 or rechecking source existence and freshness. The plan does not snapshot file
@@ -141,6 +141,32 @@ paths relative to `outDir`. Exclusion takes priority. The same selection
 applies to validation and pruning. Set [`strict`](typescript-config.md#strict-mode)
 to check for missing outputs. These options also work with `runSuite` and
 `runSuiteAsync`.
+
+## Execution output
+
+```ts
+import { runSuiteAsync } from 'fwa';
+
+const result = await runSuiteAsync({
+  projectDir: process.cwd(),
+  strict: true,
+  concurrency: 4,
+  reporter: 'json',
+  output: process.stdout
+});
+```
+
+`runSuite`, `runSuiteAsync`, and `runPreparedSuite` accept `concurrency` and
+`reporter`. A positive integer sets the native concurrency limit. With
+process isolation, `1` runs test files sequentially. Omitting the option
+keeps automatic concurrency.
+
+The exported `SuiteReporter` type accepts `'spec'` (default), `'tap'`,
+`'junit'`, and `'json'`. The first three use Node.js reporters. JSON emits one
+newline-terminated `SuiteRunResult` with `status`, `exitCode`, `testFiles`,
+`counts`, and `durationMs`. Use `onEvent` for individual test events.
+Asynchronous calls remain silent unless you provide `output`, even when
+you select a reporter. The returned result is independent of the format.
 
 ## TypeScript Project Config
 

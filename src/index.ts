@@ -10,6 +10,8 @@ import type {
   SuiteRunnerOptions
 } from './application/run-suite';
 
+export type { SuiteReporter } from './config';
+
 export type {
   AsyncSuiteRunnerOptions,
   SuiteEvent,
