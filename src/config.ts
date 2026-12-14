@@ -4,11 +4,11 @@ export const defaultRunnerConfig = {
   testFileExtensions: [
     {
       compiled: '.test.js',
-      source: '.test.ts'
+      sources: ['.test.ts', '.test.tsx', '.test.js', '.test.jsx']
     },
     {
       compiled: '.spec.js',
-      source: '.spec.ts'
+      sources: ['.spec.ts', '.spec.tsx', '.spec.js', '.spec.jsx']
     }
   ],
   tsConfigFileName: 'tsconfig.json',

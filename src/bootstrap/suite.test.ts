@@ -258,6 +258,54 @@ describe('resolveSuiteOptions', () => {
 });
 
 describe('prepareSuite', () => {
+  test('keeps mixed test outputs and checks their source timestamps before pruning', (t) => {
+    const projectDir = fs.mkdtempSync(path.join(os.tmpdir(), 'test-runner-'));
+    const sourceDir = path.join(projectDir, 'src');
+    const distDir = path.join(projectDir, 'dist');
+    const sources = ['a.test.ts', 'b.spec.tsx', 'c.test.js', 'd.spec.jsx'];
+    const files = sources.map((source) => path.join(distDir, source.replace(/\.[^.]+$/, '.js')));
+
+    t.after(() => fs.rmSync(projectDir, { recursive: true, force: true }));
+    fs.mkdirSync(sourceDir);
+    fs.mkdirSync(distDir);
+    fs.writeFileSync(path.join(projectDir, 'base.json'), JSON.stringify({
+      compilerOptions: { rootDir: 'src', outDir: 'dist', allowJs: true }
+    }));
+    fs.writeFileSync(path.join(projectDir, 'tsconfig.json'), '{"extends":"./base.json"}');
+
+    for (const source of sources) {
+      fs.writeFileSync(path.join(sourceDir, source), '');
+    }
+    for (const file of files) {
+      fs.writeFileSync(file, '');
+    }
+
+    const options = { projectDir, prune: true };
+    assert.deepEqual(prepareSuite(options).testFiles, files);
+
+    const orphan = path.join(distDir, '0.test.js');
+    fs.writeFileSync(orphan, '');
+    fs.utimesSync(path.join(distDir, 'b.spec.js'), 1, 1);
+    fs.utimesSync(path.join(distDir, 'c.test.js'), 1, 1);
+    assert.throws(() => prepareSuite(options), /src\/b\.spec\.tsx[\s\S]*src\/c\.test\.js/);
+    assert.ok(fs.existsSync(orphan));
+  });
+
+  test('requires JavaScript input support to match a JavaScript source', (t) => {
+    const projectDir = fs.mkdtempSync(path.join(os.tmpdir(), 'test-runner-'));
+    const configFile = path.join(projectDir, 'tsconfig.json');
+    const file = path.join(projectDir, 'dist', 'sample.test.js');
+
+    t.after(() => fs.rmSync(projectDir, { recursive: true, force: true }));
+    fs.mkdirSync(path.dirname(file));
+    fs.writeFileSync(path.join(projectDir, 'sample.test.js'), '');
+    fs.writeFileSync(file, '');
+    fs.writeFileSync(configFile, '{"compilerOptions":{"outDir":"dist"}}');
+    assert.throws(() => prepareSuite({ projectDir }), /Stale compiled tests/);
+    fs.writeFileSync(configFile, '{"compilerOptions":{"outDir":"dist","checkJs":true}}');
+    assert.deepEqual(prepareSuite({ projectDir }).testFiles, [file]);
+  });
+
   test('preserves the caller exit code for an empty project', (t) => {
     const projectDir = fs.mkdtempSync(path.join(os.tmpdir(), 'test-runner-'));
     const previousExitCode = process.exitCode;

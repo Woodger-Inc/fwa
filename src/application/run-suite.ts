@@ -53,6 +53,7 @@ export type SuiteOutput = {
 export type CompiledTestCheckOptions = {
   distDir: string;
   sourceDir: string;
+  allowJs?: boolean;
   projectDir: string;
   prune: boolean;
 
@@ -225,6 +226,7 @@ export function prepareSuiteUseCase(
   const checkOptions: CompiledTestCheckOptions = {
     distDir: options.distDir,
     sourceDir: options.sourceDir,
+    allowJs: options.allowJs ?? false,
     projectDir: options.projectDir,
     prune: options.prune,
     log

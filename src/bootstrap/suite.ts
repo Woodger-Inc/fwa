@@ -43,6 +43,7 @@ export function resolveSuiteOptions(
 
   const resolvedOptions: ResolvedSuiteRunnerOptions = {
     projectDir,
+    allowJs: tsConfigDirectories.allowJs,
     distDir: path.resolve(
       projectDir,
       tsConfigDirectories.distDir

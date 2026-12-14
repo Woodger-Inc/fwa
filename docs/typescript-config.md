@@ -70,9 +70,14 @@ dist/feature/example.spec.js
 Both `.test` and `.spec` files are supported:
 
 ```text
-source:   *.test.ts, *.spec.ts
+source:   *.test.ts, *.spec.ts, *.test.tsx, *.spec.tsx
 compiled: *.test.js, *.spec.js
 ```
+
+For each compiled test, `fwa` looks for a matching `.ts` file, then `.tsx`.
+When `allowJs` is enabled, it also checks `.js` and `.jsx`, in that order.
+If `allowJs` is omitted, `checkJs` supplies its default. The first match
+determines freshness. Only tests emitted as `.js` are discovered.
 
 ## Source Of Truth
 

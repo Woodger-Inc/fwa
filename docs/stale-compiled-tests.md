@@ -1,7 +1,8 @@
 # Stale Compiled Tests
 
 During suite preparation, `fwa` checks that every discovered compiled test has
-a matching source TypeScript test and is not older than that source.
+a [matching source test](typescript-config.md#expected-layout) and is not
+older than that source.
 
 This blocks orphaned compiled tests and catches the common case where a source
 test changed after its compiled output was written. The check is based on file

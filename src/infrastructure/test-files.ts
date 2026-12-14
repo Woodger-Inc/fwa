@@ -125,52 +125,44 @@ function collectTestFilesByExtension(
 }
 
 /**
- * Restores the expected source test file path from a compiled JS file.
- *
- * The runner executes tests from dist, but the source of truth is in src.
- * This allows detection of deleted or changed TS tests after which
- * old JS files remain in dist.
+ * Prefer TypeScript inputs, then JavaScript inputs when the project allows them.
+ * An in-place output file cannot serve as its own source.
  */
-function toSourceTestPath(
+function findSourceTest(
   compiledFile: string,
-  distDir: string,
-  sourceDir: string
-): string {
-  const relativeCompiledPath = path.relative(distDir, compiledFile);
-  const extensionPair = defaultRunnerConfig.testFileExtensions.find(({ compiled }) => (
-    relativeCompiledPath.endsWith(compiled)
+  options: CompiledTestCheckOptions
+): { file: string; stat: fs.Stats } | undefined {
+  const relative = path.relative(options.distDir, compiledFile);
+  const mapping = defaultRunnerConfig.testFileExtensions.find(({ compiled }) => (
+    relative.endsWith(compiled)
   ));
-  const relativeSourcePath = extensionPair === undefined
-    ? relativeCompiledPath.replace(/\.js$/, '.ts')
-    : `${relativeCompiledPath.slice(0, -extensionPair.compiled.length)}${extensionPair.source}`;
 
-  return path.join(sourceDir, relativeSourcePath);
-}
+  if (mapping === undefined) {
+    throw new Error(`Unsupported compiled test file: ${compiledFile}`);
+  }
 
-/**
- * Reads stat only for a regular file.
- *
- * A missing file is considered a normal result because checking
- * specifically checks the case where a source test has already been deleted
- * while the compiled test still remains in dist.
- */
-function readOptionalFileStat(file: string): fs.Stats | undefined {
-  try {
-    const stat = fs.statSync(file);
+  const stem = relative.slice(0, -mapping.compiled.length);
 
-    if (!stat.isFile()) {
-      return undefined;
+  for (const extension of mapping.sources) {
+    if (!options.allowJs && (extension.endsWith('.js') || extension.endsWith('.jsx'))) {
+      continue;
     }
 
-    return stat;
-  }
-  catch (error) {
-    if (isFileNotFoundError(error)) {
-      return undefined;
+    const file = path.join(options.sourceDir, stem + extension);
+    const stat = fs.statSync(file, { throwIfNoEntry: false });
+
+    if (!stat?.isFile()) {
+      continue;
     }
 
-    throw error;
+    if (extension === mapping.compiled && fs.realpathSync(file) === fs.realpathSync(compiledFile)) {
+      continue;
+    }
+
+    return { file, stat };
   }
+
+  return undefined;
 }
 
 function isFileNotFoundError(error: unknown): boolean {
@@ -267,15 +259,9 @@ export function checkCompiledTests(
 
   for (const file of testFiles) {
     const compiledStat = fs.statSync(file);
-    const sourceFile = toSourceTestPath(
-      file,
-      options.distDir,
-      options.sourceDir
-    );
+    const source = findSourceTest(file, options);
 
-    const sourceStat = readOptionalFileStat(sourceFile);
-
-    if (sourceStat === undefined) {
+    if (source === undefined) {
       const projectPath = toProjectPath(file, options.projectDir);
 
       if (options.prune) {
@@ -292,10 +278,10 @@ export function checkCompiledTests(
 
     runnableFiles.push(file);
 
-    if (sourceStat.mtimeMs > compiledStat.mtimeMs) {
+    if (source.stat.mtimeMs > compiledStat.mtimeMs) {
       outdatedFiles.push({
         compiled: toProjectPath(file, options.projectDir),
-        source: toProjectPath(sourceFile, options.projectDir)
+        source: toProjectPath(source.file, options.projectDir)
       });
     }
   }

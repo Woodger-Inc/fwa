@@ -18,6 +18,7 @@ import { parseRunnerTsConfig } from './tsconfig-parser';
 export type TsConfigDirectories = {
   sourceDir: string;
   distDir: string;
+  allowJs: boolean;
 };
 
 /**
@@ -63,8 +64,7 @@ function resolveTsConfigFile(projectDir: string, projectPath: string | undefined
 /**
  * Reads source and output directories through a dedicated config parser.
  *
- * Only path resolution belongs to the runner. The consumer's build remains
- * responsible for validating all other compiler options and source files.
+ * Source matching also needs to know whether JavaScript inputs are enabled.
  */
 export function readTsConfigDirectories(
   projectDir: string,
@@ -86,6 +86,7 @@ export function readTsConfigDirectories(
     sourceDir: sourceDir === undefined
       ? configDir
       : path.resolve(configDir, sourceDir),
-    distDir: path.resolve(configDir, distDir)
+    distDir: path.resolve(configDir, distDir),
+    allowJs: parsedConfig.compilerOptions?.allowJs ?? parsedConfig.compilerOptions?.checkJs ?? false
   };
 }

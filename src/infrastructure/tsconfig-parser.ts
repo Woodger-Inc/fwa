@@ -13,6 +13,8 @@ type RunnerTsConfig = {
   compilerOptions?: {
     rootDir?: string;
     outDir?: string;
+    allowJs?: boolean;
+    checkJs?: boolean;
   };
 };
 
@@ -102,6 +104,14 @@ function sanitizeTsConfig(
   }
 
   const sanitizedCompilerOptions: Record<string, unknown> = {};
+
+  for (const optionName of ['allowJs', 'checkJs']) {
+    const value = compilerOptions?.[optionName];
+
+    if (typeof value === 'boolean') {
+      sanitizedCompilerOptions[optionName] = value;
+    }
+  }
 
   for (const optionName of directoryOptionNames) {
     const optionValue = compilerOptions?.[optionName];

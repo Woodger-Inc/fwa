@@ -4,9 +4,9 @@
 export type CompiledTestExtension = '.test.js' | '.spec.js';
 
 /**
- * Source TypeScript test file extensions supported by the runner.
+ * Source test file extensions supported by the runner.
  */
-export type SourceTestExtension = '.test.ts' | '.spec.ts';
+export type SourceTestExtension = `.${'test' | 'spec'}.${'ts' | 'tsx' | 'js' | 'jsx'}`;
 
 /**
  * Any test file extension known by the runner.
@@ -19,11 +19,11 @@ export type TestExtension = CompiledTestExtension | SourceTestExtension;
 export type TestIsolation = 'process' | 'none';
 
 /**
- * Mapping between compiled JavaScript tests and their source TypeScript tests.
+ * Mapping between compiled JavaScript tests and possible source extensions.
  */
 export type TestFileExtensionPair = {
   compiled: CompiledTestExtension;
-  source: SourceTestExtension;
+  sources: readonly SourceTestExtension[];
 };
 
 /**

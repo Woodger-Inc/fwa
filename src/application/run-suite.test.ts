@@ -115,6 +115,7 @@ describe('runSuiteUseCase', () => {
     assert.deepStrictEqual(checkOptions, {
       distDir: '/project/dist',
       sourceDir: '/project/src',
+      allowJs: false,
       projectDir: '/project',
       prune: true,
       log: dependencies.warn
