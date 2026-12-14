@@ -4,6 +4,27 @@ import { describe, test } from 'node:test';
 import { runCli } from './cli';
 
 describe('runCli', () => {
+  test('passes --concurrency 1 to the runner as a numeric limit', () => {
+    let concurrency: number | undefined;
+
+    runCli({
+      args: ['--concurrency', '1'],
+      defaultProjectDir: '/project',
+      runnerFile: '/project/dist/bin.js'
+    }, {
+      previewSuite: () => assert.fail('Unexpected preview'),
+      readVersion: () => assert.fail('Unexpected version read'),
+      runSuite: (options) => {
+        concurrency = options.concurrency;
+      },
+      setExitCode: () => assert.fail('Unexpected exit code'),
+      writeStderr: (message) => assert.fail(message),
+      writeStdout: (message) => assert.fail(message)
+    });
+
+    assert.equal(concurrency, 1);
+  });
+
   test('prints help for --help', () => {
     const stdout: string[] = [];
     let exitCode: number | undefined;

@@ -41,21 +41,39 @@ function createProject(t: TestContext) {
   return { projectDir, write, cli };
 }
 
-test('executes native ESM and CommonJS tests and validates the corresponding sources', (t) => {
-  const { projectDir, write, cli } = createProject(t);
+test('discovers ESM and CommonJS outputs with matching TypeScript sources', (t) => {
+  const { projectDir, write } = createProject(t);
   write('src/a.test.mts');
   write('src/b.spec.cts');
-  const esm = write('dist/a.test.mjs', "import { test } from 'node:test'; test('esm test', () => {});");
-  const cjs = write('dist/b.spec.cjs', "require('node:test').test('cjs spec', () => {});");
+  const esm = write('dist/a.test.mjs');
+  const cjs = write('dist/b.spec.cjs');
 
-  assert.deepEqual(prepareSuite({ projectDir }).testFiles, [esm, cjs]);
+  const plan = prepareSuite({ projectDir });
+
+  assert.deepEqual(plan.testFiles, [esm, cjs]);
+});
+
+test('executes native ESM and CommonJS tests through the CLI', (t) => {
+  const { write, cli } = createProject(t);
+  write('src/a.test.mts');
+  write('src/b.spec.cts');
+  write('dist/a.test.mjs', "import { test } from 'node:test'; test('esm test', () => {});");
+  write('dist/b.spec.cjs', "require('node:test').test('cjs spec', () => {});");
+
   const result = cli();
+
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /esm test/);
   assert.match(result.stdout, /cjs spec/);
+});
 
+test('blocks pruning of ESM output when a CommonJS test is outdated', (t) => {
+  const { projectDir, write } = createProject(t);
+  write('src/b.spec.cts');
+  const cjs = write('dist/b.spec.cjs');
   const orphan = write('dist/old.spec.mjs');
   fs.utimesSync(cjs, 1, 1);
+
   assert.throws(() => prepareSuite({ projectDir, prune: true }), /src\/b\.spec\.cts/);
   assert.ok(fs.existsSync(orphan));
 });
@@ -157,26 +175,53 @@ test('filters scope strict validation, execution and pruning to selected output 
   assert.ok(!fs.existsSync(pruned));
   assert.ok(fs.existsSync(excluded));
   assert.ok(fs.existsSync(other));
-  assert.equal(cli('--filter', 'absent').status, 1);
 });
 
-test('list and dry run never execute tests or prune files', (t) => {
-  const { projectDir, write, cli } = createProject(t);
-  const marker = path.join(projectDir, 'executed');
+test('returns failure when a filter matches no tests', (t) => {
+  const { write, cli } = createProject(t);
   write('src/ok.test.ts');
-  write('dist/ok.test.js', "require('node:fs').writeFileSync('executed', 'yes');");
+  write('dist/ok.test.js');
+
+  const result = cli('--filter', 'absent');
+
+  assert.equal(result.status, 1);
+});
+
+for (const mode of ['--list', '--dry-run']) {
+  test(`${mode} previews pruning without running tests or deleting files`, (t) => {
+    const { projectDir, write, cli } = createProject(t);
+    const marker = path.join(projectDir, 'executed');
+    write('src/ok.test.ts');
+    write('dist/ok.test.js', "require('node:fs').writeFileSync('executed', 'yes');");
+    const orphan = write('dist/old.spec.js');
+
+    const result = cli(mode, '--prune');
+
+    assert.equal(result.status, 0, result.stderr);
+    assert.ok(fs.existsSync(orphan));
+    assert.ok(!fs.existsSync(marker));
+
+    if (mode === '--list') {
+      assert.equal(result.stdout, 'dist/ok.test.js\ndist/old.spec.js\n');
+      assert.match(result.stderr, /Would prune: dist\/old.spec.js/);
+    }
+    else {
+      assert.match(result.stdout, /Ready: dist\/ok.test.js/);
+      assert.match(result.stdout, /Would prune: dist\/old.spec.js/);
+    }
+  });
+}
+
+test('reports an orphan as a failure in dry run without pruning', (t) => {
+  const { write, cli } = createProject(t);
+  write('src/ok.test.ts');
+  write('dist/ok.test.js');
   const orphan = write('dist/old.spec.js');
-  const list = cli('--list', '--prune');
-  assert.equal(list.status, 0, list.stderr);
-  assert.equal(list.stdout, 'dist/ok.test.js\ndist/old.spec.js\n');
-  assert.match(list.stderr, /Would prune: dist\/old.spec.js/);
-  const dry = cli('--prune', '--dry-run');
-  assert.equal(dry.status, 0, dry.stderr);
-  assert.match(dry.stdout, /Ready: dist\/ok.test.js/);
-  assert.match(dry.stdout, /Would prune: dist\/old.spec.js/);
-  assert.equal(cli('--dry-run').status, 1);
+
+  const result = cli('--dry-run');
+
+  assert.equal(result.status, 1);
   assert.ok(fs.existsSync(orphan));
-  assert.ok(!fs.existsSync(marker));
 });
 
 test('missing or outdated outputs block all deletions and appear together in a preview', (t) => {
@@ -200,15 +245,22 @@ test('missing or outdated outputs block all deletions and appear together in a p
   assert.match(dry.stdout, /Outdated: dist\/stale.test.js/);
   assert.match(dry.stdout, /Missing compiled test: dist\/missing.test.js/);
   assert.doesNotMatch(dry.stdout, /Would prune/);
-  fs.utimesSync(stale, 2000000000, 2000000000);
+  assert.ok(fs.existsSync(orphan));
+});
+
+test('blocks pruning when strict checking finds a missing output', (t) => {
+  const { write, cli } = createProject(t);
+  const orphan = write('dist/orphan.test.js');
+  write('src/missing.test.ts');
+
   const run = cli('--strict', '--prune');
   assert.equal(run.status, 1);
   assert.match(run.stderr, /Missing compiled tests/);
   assert.ok(fs.existsSync(orphan));
 });
 
-test('invalid preview and selection options fail before pruning', (t) => {
-  const { projectDir, write, cli } = createProject(t);
+test('rejects invalid CLI selection options before pruning', (t) => {
+  const { write, cli } = createProject(t);
   write('src/file.ts');
   const orphan = write('dist/old.test.js');
   for (const args of [
@@ -217,17 +269,25 @@ test('invalid preview and selection options fail before pruning', (t) => {
   ]) {
     assert.equal(cli('--prune', ...args).status, 1);
   }
+  assert.ok(fs.existsSync(orphan));
+});
+
+test('rejects blank API filters before pruning', (t) => {
+  const { projectDir, write } = createProject(t);
+  write('src/file.ts');
+  const orphan = write('dist/old.test.js');
+
   assert.throws(() => prepareSuite({ projectDir, filter: ' ', prune: true }), /non-empty/);
   assert.ok(fs.existsSync(orphan));
 });
 
-test('JSON reports distinguish passed, failed and empty selections', (t) => {
+test('keeps successful JSON output separate from prune diagnostics', (t) => {
   const { write, cli } = createProject(t);
   write('src/good.test.ts');
-  write('src/bad.test.ts');
   write('dist/good.test.js', "console.log('test output'); require('node:test').test('ok', () => {});");
-  write('dist/bad.test.js', "require('node:test').test('bad', () => { throw Error('expected'); });");
   write('dist/good-old.test.js');
+  write('src/bad.test.ts');
+  write('dist/bad.test.js', "throw Error('unexpected execution');");
 
   const pass = cli('--filter', 'good', '--prune', '--reporter', 'json');
   assert.equal(pass.status, 0, pass.stderr);
@@ -236,6 +296,17 @@ test('JSON reports distinguish passed, failed and empty selections', (t) => {
   assert.equal(passed.status, 'passed');
   assert.equal(passed.counts.passed, 1);
   assert.equal(passed.exitCode, 0);
+});
+
+test('reports passed and failed counts for a failing JSON run', (t) => {
+  const { write, cli } = createProject(t);
+  write('src/good.test.ts');
+  write('src/bad.test.ts');
+  write('dist/good.test.js', "require('node:test').test('ok', () => {});");
+  write(
+    'dist/bad.test.js',
+    "require('node:test').test('bad', () => { throw Error('expected'); });"
+  );
 
   const fail = cli('--concurrency', '1', '--reporter', 'json');
   assert.equal(fail.status, 1);
@@ -245,6 +316,12 @@ test('JSON reports distinguish passed, failed and empty selections', (t) => {
   assert.equal(failed.counts.failed, 1);
   assert.equal(failed.counts.passed, 1);
   assert.equal(failed.testFiles.length, 2);
+});
+
+test('reports an empty JSON result for an unmatched filter', (t) => {
+  const { write, cli } = createProject(t);
+  write('src/good.test.ts');
+  write('dist/good.test.js');
 
   const empty = cli('--filter', 'missing', '--reporter', 'json');
   assert.equal(empty.status, 1);
@@ -264,7 +341,7 @@ test('JSON preview reports missing tests without modifying output', (t) => {
   }
 });
 
-test('TAP and JUnit preserve test failure exit codes', (t) => {
+test('preserves failure status with TAP output', (t) => {
   const { write, cli } = createProject(t);
   write('src/fail.test.ts');
   write('dist/fail.test.js', "require('node:test').test('failed test', () => { throw Error('expected'); });");
@@ -272,6 +349,13 @@ test('TAP and JUnit preserve test failure exit codes', (t) => {
   assert.equal(tap.status, 1, tap.stderr);
   assert.match(tap.stdout, /^TAP version/);
   assert.match(tap.stdout, /not ok 1 - failed test/);
+});
+
+test('preserves failure status with JUnit output', (t) => {
+  const { write, cli } = createProject(t);
+  write('src/fail.test.ts');
+  write('dist/fail.test.js', "require('node:test').test('failed test', () => { throw Error('expected'); });");
+
   const junit = cli('--reporter', 'junit');
   assert.equal(junit.status, 1, junit.stderr);
   assert.match(junit.stdout, /<testsuites>/);
@@ -279,7 +363,7 @@ test('TAP and JUnit preserve test failure exit codes', (t) => {
   assert.match(junit.stdout, /<\/testsuites>/);
 });
 
-test('JSON output honors caller ownership and reports write errors for empty plans', async (t) => {
+test('keeps caller-owned JSON output open for empty plans', async (t) => {
   const { projectDir, write } = createProject(t);
   write('src/ok.test.ts');
   write('dist/ok.test.js');
@@ -298,6 +382,15 @@ test('JSON output honors caller ownership and reports write errors for empty pla
   assert.deepEqual(JSON.parse(written), result);
   assert.equal(output.writableEnded, false);
   assert.equal(output.listenerCount('error'), 0);
+  assert.equal(process.exitCode, code);
+});
+
+test('rejects JSON write errors for empty plans without setting the exit code', async (t) => {
+  const { projectDir, write } = createProject(t);
+  write('src/ok.test.ts');
+  write('dist/ok.test.js');
+  const plan = prepareSuite({ projectDir, filter: 'absent' });
+  const code = process.exitCode;
   const broken = new Writable({
     write(_chunk, _encoding, callback) {
       callback(new Error('JSON output failed'));
@@ -329,6 +422,7 @@ for (const [name, value] of [
 }
 
 for (const [name, value] of [
+  ['reporter', 'invalid'],
   ['isolation', 'wrong'],
   ['nodeArgs', '--check'],
   ['nodeArgs', [42]],
@@ -336,13 +430,13 @@ for (const [name, value] of [
   ['output', { write: () => true }],
   ['signal', {}]
 ] as const) {
-  test(`rejects invalid ${name} before execution can prune (${JSON.stringify(value)})`, async (t) => {
+  test(`rejects invalid ${name} (${JSON.stringify(value)}) before pruning`, async (t) => {
     const { projectDir, write } = createProject(t);
     write('src/file.ts');
     const orphan = write('dist/old.test.js');
     const options = { projectDir, prune: true, [name]: value };
 
-    if (name === 'isolation' || name === 'nodeArgs') {
+    if (name === 'isolation' || name === 'nodeArgs' || name === 'reporter') {
       assert.throws(() => runSuite(options), new RegExp(name));
     }
 
@@ -351,8 +445,8 @@ for (const [name, value] of [
   });
 }
 
-test('rejects invalid execution settings before any pruning', async (t) => {
-  const { projectDir, write, cli } = createProject(t);
+test('rejects invalid CLI execution settings before pruning', (t) => {
+  const { write, cli } = createProject(t);
   write('src/ok.test.ts');
   const orphan = write('dist/old.test.js');
   for (const args of [
@@ -364,29 +458,37 @@ test('rejects invalid execution settings before any pruning', async (t) => {
     assert.equal(result.status, 1);
     assert.match(result.stderr, /Option|Preview/);
   }
-  for (const concurrency of [0, -1, 1.1, Infinity, NaN, 2 ** 32]) {
-    await assert.rejects(runSuiteAsync({ projectDir, prune: true, concurrency }), /concurrency/);
-  }
-  await assert.rejects(runSuiteAsync({
-    projectDir, prune: true, reporter: 'invalid' as 'spec'
-  }), /reporter/);
   assert.ok(fs.existsSync(orphan));
 });
 
-test('the CLI can serialize test processes with --concurrency 1', (t) => {
+test('rejects invalid API concurrency before pruning', async (t) => {
+  const { projectDir, write } = createProject(t);
+  write('src/ok.test.ts');
+  const orphan = write('dist/old.test.js');
+
+  for (const concurrency of [0, -1, 1.1, Infinity, NaN, 2 ** 32]) {
+    await assert.rejects(runSuiteAsync({ projectDir, prune: true, concurrency }), /concurrency/);
+  }
+  assert.ok(fs.existsSync(orphan));
+});
+
+test('runs each test process after the previous one exits with --concurrency 1', (t) => {
   const { projectDir, write, cli } = createProject(t);
+
   for (const name of ['a', 'b']) {
     write(`src/${name}.test.ts`);
     write(`dist/${name}.test.js`, `
       const fs = require('node:fs');
-      require('node:test').test('${name}', async () => {
-        fs.appendFileSync('events', '${name} start\\n');
-        await new Promise(resolve => setTimeout(resolve, 50));
-        fs.appendFileSync('events', '${name} end\\n');
-      });
+      fs.appendFileSync('events', '${name} start\\n');
+      process.once('exit', () => fs.appendFileSync('events', '${name} end\\n'));
+      require('node:test').test('${name}', () => {});
     `);
   }
+
   const result = cli('--concurrency', '1');
+
   assert.equal(result.status, 0, result.stderr);
-  assert.equal(fs.readFileSync(path.join(projectDir, 'events'), 'utf8'), 'a start\na end\nb start\nb end\n');
+  const events = fs.readFileSync(path.join(projectDir, 'events'), 'utf8');
+
+  assert.equal(events, 'a start\na end\nb start\nb end\n');
 });
