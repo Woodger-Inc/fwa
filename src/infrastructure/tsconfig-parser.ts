@@ -100,7 +100,15 @@ function sanitizeTsConfig(
   for (const optionName of ['allowJs', 'checkJs']) {
     const value = compilerOptions?.[optionName];
 
-    if (typeof value === 'boolean') {
+    if (value !== undefined && typeof value !== 'boolean') {
+      throw invalidConfigError(
+        configFile,
+        projectDir,
+        `compilerOptions.${optionName} must be a boolean`
+      );
+    }
+
+    if (value !== undefined) {
       sanitizedCompilerOptions[optionName] = value;
     }
   }

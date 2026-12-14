@@ -72,6 +72,29 @@ test('only accepts mjs and cjs sources with JavaScript input enabled', (t) => {
   assert.deepEqual(prepareSuite({ projectDir }).testFiles, files);
 });
 
+for (const option of ['allowJs', 'checkJs']) {
+  for (const file of ['tsconfig.json', 'base.json']) {
+    test(`rejects non-boolean ${option} in ${file} before pruning JS tests`, (t) => {
+      const { projectDir, write } = createProject(t);
+
+      if (file === 'base.json') {
+        write('tsconfig.json', '{"extends":"./base.json"}');
+      }
+
+      write(file, JSON.stringify({
+        compilerOptions: { rootDir: 'src', outDir: 'dist', [option]: 'true' }
+      }));
+      write('src/example.test.js');
+      const compiled = write('dist/example.test.js');
+
+      assert.throws(() => prepareSuite({ projectDir, prune: true }), {
+        message: `Invalid TypeScript config ${file}: compilerOptions.${option} must be a boolean`
+      });
+      assert.ok(fs.existsSync(compiled));
+    });
+  }
+}
+
 test('strict preparation observes inherited input patterns, files and exclusions', (t) => {
   const { projectDir, write } = createProject(t);
   write('config/base.json', JSON.stringify({

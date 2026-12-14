@@ -76,7 +76,9 @@ source determines freshness.
 | `*.test.mjs` | `.test.mts` | `.test.mjs` |
 | `*.test.cjs` | `.test.cts` | `.test.cjs` |
 
-If `allowJs` is omitted, `checkJs` supplies its default.
+If `allowJs` is omitted, `checkJs` supplies its default. Both options must be
+booleans when present, including in inherited configs. An invalid value stops
+preparation before pruning because it affects which sources match an output.
 
 ## Strict mode
 
