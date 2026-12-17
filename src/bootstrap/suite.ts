@@ -6,7 +6,7 @@
 import path from 'node:path';
 import process from 'node:process';
 
-import { defaultRunnerConfig } from '../config';
+import { defaultRunnerConfig, resolveShard } from '../config';
 import {
   discoverSuiteFiles,
   prepareSuiteUseCase,
@@ -44,7 +44,7 @@ import { assertExplicitNodeTestOptionsSupported } from '../infrastructure/node-r
  */
 export function resolveSuiteOptions(options: SuiteRunnerOptions): ResolvedSuiteRunnerOptions {
   const projectDir = path.resolve(options.projectDir);
-  const { prune, strict, runnerFile, log } = options;
+  const { prune, strict, runnerFile, log, shard } = options;
 
   for (const [name, value] of Object.entries({ prune, strict })) {
     if (value !== undefined && typeof value !== 'boolean') {
@@ -74,6 +74,10 @@ export function resolveSuiteOptions(options: SuiteRunnerOptions): ResolvedSuiteR
     isolation: options.isolation ?? defaultRunnerConfig.nodeTest.defaultIsolation,
     nodeArgs: options.nodeArgs ?? defaultRunnerConfig.nodeTest.defaultNodeArgs
   };
+
+  if (shard !== undefined) {
+    resolvedOptions.shard = resolveShard(shard);
+  }
 
   for (const name of ['filter', 'exclude'] as const) {
     const value = options[name];

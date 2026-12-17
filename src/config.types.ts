@@ -25,6 +25,12 @@ export type TestExtension = CompiledTestExtension | SourceTestExtension;
  */
 export type TestIsolation = 'process' | 'none';
 
+/** One-based position of a CI worker in a group sharing the same build. */
+export type SuiteShard = {
+  index: number;
+  total: number;
+};
+
 /**
  * Mapping between compiled JavaScript tests and possible source extensions.
  */

@@ -12,7 +12,7 @@ import type {
   SuitePreview
 } from '../application/run-suite';
 import { defaultRunnerConfig } from '../config';
-import type { TestExtension, TestFileExtensionPair } from '../config.types';
+import type { SuiteShard, TestExtension, TestFileExtensionPair } from '../config.types';
 import { toProjectPath } from './project-path';
 
 type TestFilePair = { compiled: string; source: string };
@@ -290,15 +290,67 @@ function findMissingTests(testFiles: string[], options: CompiledTestCheckOptions
   return missing;
 }
 
+/** Match depth-first discovery when inserting missing paths alongside existing files. */
+function compareOutputPaths(left: string, right: string): number {
+  const leftParts = left.split(path.sep);
+  const rightParts = right.split(path.sep);
+
+  for (let i = 0; i < Math.min(leftParts.length, rightParts.length); i += 1) {
+    const order = compareDeterministically(leftParts[i] ?? '', rightParts[i] ?? '');
+
+    if (order !== 0) {
+      return order;
+    }
+  }
+
+  return leftParts.length - rightParts.length;
+}
+
+/**
+ * Apply Node's round-robin rule to the filtered build before checking freshness.
+ * In strict mode each missing output occupies the position it would have after compilation.
+ */
+function selectShard(files: string[], options: CompiledTestCheckOptions, shard: SuiteShard) {
+  const missing = findMissingTests(files, options);
+  const { index, total } = shard;
+
+  /** Assign each output path to exactly one worker, including paths with several sources. */
+  const belongsToShard = (_file: string, position: number): boolean => (
+    position % total === index - 1
+  );
+
+  if (missing.length === 0) {
+    return { testFiles: files.filter(belongsToShard), missingFiles: missing };
+  }
+
+  const candidates = new Set(files);
+
+  for (const { compiled } of missing) {
+    candidates.add(compiled);
+  }
+
+  const ordered = [...candidates].sort(compareOutputPaths);
+  const selected = new Set(ordered.filter(belongsToShard));
+
+  return {
+    testFiles: files.filter((file) => selected.has(file)),
+    missingFiles: missing.filter(({ compiled }) => selected.has(compiled))
+  };
+}
+
 /** Collect every diagnostic before deciding whether pruning is safe. */
 export function inspectCompiledTests(
-  testFiles: string[],
+  files: string[],
   options: CompiledTestCheckOptions
 ): SuitePreview {
   if (options.prune) {
     assertPruneDirectory(options);
   }
 
+  const selection = options.shard === undefined
+    ? undefined
+    : selectShard(files, options, options.shard);
+  const testFiles = selection?.testFiles ?? files;
   const runnableFiles: string[] = [];
   const orphanFiles: string[] = [];
   const outdatedFiles: TestFilePair[] = [];
@@ -318,7 +370,7 @@ export function inspectCompiledTests(
     }
   }
 
-  const missingFiles = findMissingTests(testFiles, options);
+  const missingFiles = selection?.missingFiles ?? findMissingTests(testFiles, options);
   const blocked = missingFiles.length > 0 || outdatedFiles.length > 0
     || (!options.prune && orphanFiles.length > 0);
 

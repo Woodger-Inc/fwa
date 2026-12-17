@@ -13,6 +13,7 @@ import {
   runPreparedSuite,
   runSuite,
   runSuiteAsync,
+  type SuitePreparationOptions,
   type SuiteRunResult
 } from './index';
 
@@ -205,6 +206,175 @@ test('filters scope strict validation, execution and pruning to selected output 
   assert.ok(!fs.existsSync(pruned));
   assert.ok(fs.existsSync(excluded));
   assert.ok(fs.existsSync(other));
+});
+
+test('partitions the filtered discovery order without overlaps or omissions', (t) => {
+  const { projectDir, write } = createProject(t);
+  const files: string[] = [];
+
+  for (const name of ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h']) {
+    write(`src/${name}.test.ts`);
+    files.push(write(`dist/${name}.test.js`));
+  }
+
+  write('dist/b.spec.js');
+  const options = {
+    projectDir,
+    runnerFile: path.join(projectDir, 'dist/b.test.js'),
+    filter: '.test.',
+    exclude: 'd.test',
+    strict: true
+  };
+
+  const shards = [1, 2, 3].map((index) => (
+    prepareSuite({ ...options, shard: { index, total: 3 } }).testFiles
+  ));
+
+  assert.deepEqual(shards, [
+    [files[0], files[5]],
+    [files[2], files[6]],
+    [files[4], files[7]]
+  ]);
+  assert.deepEqual(
+    prepareSuite({ ...options, shard: { index: 1, total: 1 } }),
+    prepareSuite(options)
+  );
+});
+
+test('assigns missing strict outputs to the same shard before and after compilation', (t) => {
+  const { projectDir, write } = createProject(t);
+  write('src/a/nested.test.mts');
+  write('src/a.test.ts');
+  write('src/b.spec.cts');
+  const sibling = write('dist/a.test.js');
+  const last = write('dist/b.spec.cjs');
+  const firstShard = { projectDir, strict: true, shard: { index: 1, total: 2 } };
+  const secondShard = { projectDir, strict: true, shard: { index: 2, total: 2 } };
+
+  const preview = previewSuite(firstShard);
+
+  assert.deepEqual(preview.testFiles, [last]);
+  assert.deepEqual(preview.missingFiles, [{
+    compiled: path.join(projectDir, 'dist/a/nested.test.mjs'),
+    source: path.join(projectDir, 'src/a/nested.test.mts')
+  }]);
+  assert.throws(() => prepareSuite(firstShard), /Missing compiled tests/);
+  assert.deepEqual(prepareSuite(secondShard).testFiles, [sibling]);
+
+  const first = write('dist/a/nested.test.mjs');
+
+  assert.deepEqual(prepareSuite(firstShard).testFiles, [first, last]);
+  assert.deepEqual(prepareSuite(secondShard).testFiles, [sibling]);
+});
+
+test('lists and executes only the requested shard', (t) => {
+  const { write, cli } = createProject(t);
+  write('src/a.test.ts');
+  write('src/b.test.ts');
+  write('dist/a.test.js', "throw Error('unexpected shard');");
+  write('dist/b.test.js', "require('node:test').test('second shard', () => {});");
+
+  const list = cli('--shard', '2/2', '--list');
+  const result = cli('--shard', '2/2');
+
+  assert.equal(list.status, 0, list.stderr);
+  assert.equal(list.stdout, 'dist/b.test.js\n');
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /second shard/);
+});
+
+test('scopes stale checks and pruning to the selected shard', (t) => {
+  const { projectDir, write, cli } = createProject(t);
+  write('src/a.test.ts');
+  write('src/b.test.ts');
+  const ready = write('dist/a.test.js');
+  const stale = write('dist/b.test.js');
+  const orphan = write('dist/c.test.js');
+  const other = write('dist/d.test.js');
+  fs.utimesSync(stale, 1, 1);
+  const options = { projectDir, strict: true, prune: true, shard: { index: 1, total: 2 } };
+
+  const dry = cli('--strict', '--prune', '--shard', '1/2', '--dry-run', '--reporter', 'json');
+
+  assert.equal(dry.status, 0, dry.stderr);
+  assert.deepEqual(JSON.parse(dry.stdout), previewSuite(options));
+  assert.deepEqual(previewSuite(options).filesToPrune, [orphan]);
+  assert.ok(fs.existsSync(orphan));
+
+  const plan = prepareSuite(options);
+
+  assert.deepEqual(plan.testFiles, [ready]);
+  assert.ok(!fs.existsSync(orphan));
+  assert.ok(fs.existsSync(other));
+  assert.ok(fs.existsSync(stale));
+});
+
+test('blocks pruning in a shard with a missing strict output', (t) => {
+  const { projectDir, write } = createProject(t);
+  write('src/a.test.ts');
+  write('src/b.test.ts');
+  write('dist/b.test.js');
+  const orphan = write('dist/c.test.js');
+  const options = { projectDir, strict: true, prune: true, shard: { index: 1, total: 2 } };
+
+  assert.throws(() => prepareSuite(options), /Missing compiled tests/);
+  assert.ok(fs.existsSync(orphan));
+});
+
+test('returns an empty plan for a valid shard with no matching files', async (t) => {
+  const { projectDir, write } = createProject(t);
+  write('src/a.test.ts');
+  write('dist/a.test.js');
+
+  const result = await runSuiteAsync({ projectDir, shard: { index: 2, total: 3 } });
+
+  assert.equal(result.status, 'empty');
+  assert.equal(result.exitCode, 1);
+  assert.deepEqual(result.testFiles, []);
+});
+
+test('rejects malformed or duplicate CLI shards before pruning', (t) => {
+  const { write, cli } = createProject(t);
+  write('src/file.ts');
+  const orphan = write('dist/old.test.js');
+
+  for (const args of [
+    [], ['0/1'], ['1/0'], ['2/1'], ['1'], ['1/1.5'], ['1/2/3'], ['1/2', '--shard', '1/2']
+  ]) {
+    const result = cli('--prune', '--shard', ...args);
+
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /shard/);
+    assert.ok(fs.existsSync(orphan));
+  }
+});
+
+test('validates API shard bounds before pruning', (t) => {
+  const { projectDir, write } = createProject(t);
+  write('src/file.ts');
+  const orphan = write('dist/old.test.js');
+
+  for (const shard of [
+    null,
+    '1/2',
+    {},
+    { index: 0, total: 1 },
+    { index: 2, total: 1 },
+    { index: '1', total: 2 },
+    { index: 1, total: 1.5 },
+    { index: 1, total: Number.MAX_SAFE_INTEGER + 1 }
+  ]) {
+    const options: SuitePreparationOptions = {
+      projectDir,
+      prune: true,
+      // @ts-expect-error JavaScript callers can supply malformed shards.
+      shard
+    };
+
+    assert.throws(() => prepareSuite(options), /shard/);
+    assert.throws(() => previewSuite(options), /shard/);
+    assert.ok(fs.existsSync(orphan));
+  }
 });
 
 test('returns failure when a filter matches no tests', (t) => {

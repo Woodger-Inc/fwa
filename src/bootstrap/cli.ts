@@ -7,7 +7,8 @@ import {
   defaultRunnerConfig,
   isSuiteReporter,
   isTestIsolation,
-  isValidConcurrency
+  isValidConcurrency,
+  resolveShard
 } from '../config';
 import type {
   SuitePreparationOptions,
@@ -48,6 +49,7 @@ function renderHelp(): string {
     '  --strict                 Check for missing compiled tests.',
     '  --filter <text>          Select test paths containing text.',
     '  --exclude <text>         Exclude test paths containing text.',
+    '  --shard <index/total>    Select one shard of test files, starting at 1.',
     '  --list                   List selected files without running or pruning.',
     '  --dry-run                Preview validation and pruning without changes.',
     '  --concurrency <n>        Limit parallel test processes. Default: auto.',
@@ -190,6 +192,17 @@ function parseSuiteArgs(options: RunCliOptions): {
       case '--exclude':
         suite.exclude = readValue(flag);
         break;
+      case '--shard': {
+        const value = readValue(flag);
+        const match = /^([1-9]\d*)\/([1-9]\d*)$/.exec(value);
+
+        if (!match) {
+          throw new Error('Option --shard expects index/total, for example 1/3.');
+        }
+
+        suite.shard = resolveShard({ index: Number(match[1]), total: Number(match[2]) });
+        break;
+      }
       case '--concurrency': {
         const value = readValue(flag);
 

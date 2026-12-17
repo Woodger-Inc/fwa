@@ -4,7 +4,7 @@
  */
 
 import { defaultRunnerConfig, type SuiteReporter } from '../config';
-import type { TestExtension, TestIsolation } from '../config.types';
+import type { SuiteShard, TestExtension, TestIsolation } from '../config.types';
 
 export type { TestExtension, TestIsolation } from '../config.types';
 
@@ -58,6 +58,7 @@ export type CompiledTestCheckOptions = {
   allowJs?: boolean;
   projectDir: string;
   prune: boolean;
+  shard?: SuiteShard;
   /** The reverse check is enabled only for strict preparation. */
   expectedTests?: {
     matchesSource(file: string): boolean;
@@ -104,6 +105,8 @@ export type SuiteRunnerOptions = {
   /** Case-sensitive substrings of paths relative to outDir. Exclusion wins. */
   filter?: string;
   exclude?: string;
+  /** Partition selected output paths before validation and pruning. */
+  shard?: SuiteShard;
 
   /**
    * Native Node.js test runner isolation mode.
@@ -281,6 +284,10 @@ export function discoverSuiteFiles(
 
   if (options.matchesSource !== undefined) {
     checkOptions.expectedTests = { matchesSource: options.matchesSource, selectsOutput };
+  }
+
+  if (options.shard !== undefined) {
+    checkOptions.shard = options.shard;
   }
 
   const files = dependencies.collectTestFiles(

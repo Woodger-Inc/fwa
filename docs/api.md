@@ -142,6 +142,23 @@ applies to validation and pruning. Set [`strict`](typescript-config.md#strict-mo
 to check for missing outputs. These options also work with `runSuite` and
 `runSuiteAsync`.
 
+### Sharding
+
+Pass a `SuiteShard` to `previewSuite`, `prepareSuite`, `runSuite`, or
+`runSuiteAsync`. Both fields must be positive safe integers with
+`1 <= index <= total`. Omit `shard` to select all matching files.
+
+```ts
+import { prepareSuite, runPreparedSuite, type SuiteShard } from 'fwa';
+
+const shard: SuiteShard = { index: 1, total: 3 };
+const plan = prepareSuite({ projectDir: process.cwd(), strict: true, shard });
+const result = await runPreparedSuite(plan);
+```
+
+The plan already contains the [selected shard](usage.md#split-a-run-across-ci-workers).
+`runPreparedSuite` executes that list once without partitioning it again.
+
 ## Execution output
 
 ```ts

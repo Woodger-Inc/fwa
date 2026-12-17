@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Added `--shard index/total` and the `shard` API option to split selected
+  test files across CI workers. Previews, validation, and pruning use the
+  same partition as execution.
+
 ## 2.2.0
 
 - Added `--strict` to detect missing compiled tests using the selected
