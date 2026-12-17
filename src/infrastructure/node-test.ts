@@ -17,7 +17,12 @@ import type {
   SuiteRunResult,
   SuiteTestCounts
 } from '../application/run-suite';
-import { defaultRunnerConfig, type SuiteReporter } from '../config';
+import {
+  defaultRunnerConfig,
+  isDocumentReporter,
+  type DocumentReporter,
+  type SuiteReporter
+} from '../config';
 import type { TestIsolation } from '../config.types';
 import {
   assertNodeTestExecArgvSupported,
@@ -57,14 +62,28 @@ type NativeSummary = {
 
 type NativeTestResultEvent = {
   details?: {
+    duration_ms?: unknown;
     error?: {
+      cause?: unknown;
       failureType?: string;
+      message?: unknown;
+      stack?: unknown;
     };
     type?: string;
   };
+  file?: unknown;
+  name?: unknown;
   nesting: number;
   skip?: string | boolean;
   todo?: string | boolean;
+};
+
+type TestOutcome = Exclude<keyof SuiteTestCounts, 'tests' | 'suites'>;
+
+/** Internal reporting hooks include hierarchy and the outcome used for fallback counts. */
+export type NodeTestObserver = {
+  start(event: { nesting: number; name: string }): void;
+  result(event: NativeTestResultEvent, outcome: TestOutcome): void;
 };
 
 const cancelledFailureTypes = new Set([
@@ -255,48 +274,25 @@ function normalizeSummaryCounts(summary: NativeSummary): SuiteTestCounts {
   };
 }
 
-/** Update fallback counts and indicate whether the result fails the run. */
-function recordFallbackResult(
-  counts: SuiteTestCounts,
-  event: NativeTestResultEvent,
-  passed: boolean
-): boolean {
-  if (event.details?.type === 'suite') {
-    counts.suites += 1;
-
-    return !passed
-      && event.skip === undefined
-      && event.todo === undefined;
-  }
-
-  counts.tests += 1;
-
+/** Classify each event once for reporters and runtimes without a native summary. */
+function testOutcome(event: NativeTestResultEvent, passed: boolean): TestOutcome {
   if (event.skip !== undefined) {
-    counts.skipped += 1;
-    return false;
+    return 'skipped';
   }
 
   if (event.todo !== undefined) {
-    counts.todo += 1;
-    return false;
+    return 'todo';
   }
 
   if (
-    event.details?.error?.failureType !== undefined
+    event.details?.type !== 'suite'
+    && event.details?.error?.failureType !== undefined
     && cancelledFailureTypes.has(event.details.error.failureType)
   ) {
-    counts.cancelled += 1;
-    return true;
+    return 'cancelled';
   }
 
-  if (passed) {
-    counts.passed += 1;
-    return false;
-  }
-
-  counts.failed += 1;
-
-  return true;
+  return passed ? 'passed' : 'failed';
 }
 
 /** Normalize arbitrary callback failures for stream error handling. */
@@ -349,16 +345,19 @@ function createOutputForwarder(output: SuiteOutput): {
   };
 }
 
-/** Write one normalized summary using the same caller-owned output contract. */
+/** Write a single JSON document without changing the result returned to the caller. */
 export async function writeJsonReport(
   output: SuiteOutput,
-  result: Promise<SuiteRunResult>
+  result: Promise<SuiteRunResult>,
+  format?: () => unknown
 ): Promise<SuiteRunResult> {
   const forwarder = createOutputForwarder(output);
 
   try {
     await pipeline(async function* () {
-      yield `${JSON.stringify(await result)}\n`;
+      const run = await result;
+
+      yield `${JSON.stringify(format ? format() : run)}\n`;
     }, forwarder.stream);
 
     return await result;
@@ -378,7 +377,7 @@ export function runNodeTestFiles(
   isolation: TestIsolation,
   nodeArgs: readonly string[],
   dependencies: RunNodeTestFilesDependencies,
-  reporter: Exclude<SuiteReporter, 'json'> = 'spec',
+  reporter: Exclude<SuiteReporter, DocumentReporter> = 'spec',
   concurrency?: number
 ): void {
   const testStream = startTestRun(testFiles, isolation, nodeArgs, concurrency);
@@ -422,7 +421,8 @@ export async function runNodeTestFilesAsync(
   testFiles: string[],
   isolation: TestIsolation,
   nodeArgs: readonly string[],
-  options: RunNodeTestFilesAsyncOptions = {}
+  options: RunNodeTestFilesAsyncOptions = {},
+  observer?: NodeTestObserver
 ): Promise<NodeTestExecutionResult> {
   const startedAt = performance.now();
   const testStream = startTestRun(
@@ -520,12 +520,34 @@ export async function runNodeTestFilesAsync(
         fallbackTopLevel += 1;
       }
 
-      if (recordFallbackResult(fallbackCounts, data, type === 'pass')) {
+      const outcome = testOutcome(data, type === 'pass');
+
+      if (data.details?.type === 'suite') {
+        fallbackCounts.suites += 1;
+      }
+      else {
+        fallbackCounts.tests += 1;
+        fallbackCounts[outcome] += 1;
+      }
+
+      if (outcome === 'failed' || outcome === 'cancelled') {
         hasFailure = true;
+      }
+
+      try {
+        observer?.result(data, outcome);
+      }
+      catch (error) {
+        rejectOnce(error);
+        return;
       }
 
       notify(type, data);
     };
+
+    if (observer !== undefined) {
+      testStream.on('test:start', observer.start);
+    }
 
     testStream.on('test:pass', (data) => recordResult('pass', data));
     testStream.on('test:fail', (data) => recordResult('fail', data));
@@ -557,9 +579,8 @@ export async function runNodeTestFilesAsync(
     testStream.once('end', resolveResult);
   });
 
-  // JSON is emitted once from the normalized result, including on older
-  // Node.js versions without native summary events.
-  if (options.output === undefined || options.reporter === 'json') {
+  // Document reporters write once after the native stream has ended.
+  if (options.output === undefined || isDocumentReporter(options.reporter)) {
     testStream.resume();
 
     try {

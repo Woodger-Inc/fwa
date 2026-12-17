@@ -107,6 +107,27 @@ run. An empty selection returns exit code 1.
 in the selection. Missing or outdated output blocks both execution and pruning.
 Without this option, discovery starts in `outDir` and only checks existing outputs.
 
+## Split a run across CI workers
+
+Give each worker the same build, filters, and shard count. Assign each worker
+a different one-based index. For example, run one command per worker:
+
+```sh
+fwa --shard 1/3
+fwa --shard 2/3
+fwa --shard 3/3
+```
+
+After filtering and runner exclusion, `fwa` assigns files in discovery order.
+Worker 1 gets files 1, 4, 7 and so on. With `--strict`, missing outputs
+occupy their expected positions, so only their assigned worker reports them.
+Use `--list` or `--dry-run` to inspect one shard. A shard with no runnable
+tests exits with code 1. `--concurrency` limits processes within each worker.
+
+Validation and pruning apply only to the selected shard. Keep the file list
+identical across workers. If using `--prune`, give each worker a separate
+copy of the build because deletions can change subsequent assignments.
+
 ## Preview
 
 ```sh
@@ -132,6 +153,7 @@ fwa --reporter tap
 fwa --reporter junit > results.xml
 fwa --strict --reporter json > results.json
 fwa --strict --dry-run --reporter json > preview.json
+fwa --reporter ctrf > ctrf-report.json
 ```
 
 By default, Node.js chooses how many test files to run concurrently.
@@ -142,12 +164,32 @@ The default reporter is `spec`. The `tap` and `junit` reporters use the native
 Node.js formats. The `json` reporter writes a single [`SuiteRunResult`](api.md#execution-output)
 to stdout, including for failed and empty runs. Either preview mode with
 `--reporter json` writes a [`SuitePreview`](api.md#selection-and-preview).
-TAP and JUnit require execution.
+TAP, JUnit, and CTRF require execution.
 
 The CLI sends preparation diagnostics to stderr. If preparation fails before
 a run starts, the CLI exits with code 1 without a test report. Use the
 default process isolation for machine-readable output. Tests running with
 `--isolation none` share stdout with the reporter.
+
+### CTRF reports
+
+`--reporter ctrf` writes one JSON document to stdout in
+[Common Test Report Format 0.3.0](https://github.com/ctrf-io/ctrf/blob/v0.3.0/spec/ctrf.md).
+For a [sharded run](#split-a-run-across-ci-workers), save one file per worker.
+This command produces the report for the second of three workers.
+
+```sh
+fwa --strict --shard 2/3 --reporter ctrf > ctrf-2.json
+```
+
+`results.tests` lists individual tests with their status and duration in
+milliseconds. It includes suite names, file paths, and failure details when
+available. Skipped tests use `skipped`, TODO tests use `pending`, and cancelled
+tests (including timeouts) use `other`. Suite containers do not add tests to
+`results.summary`. A failing suite hook can appear in `results.errors` even
+when all tests passed. Check the exit code as well as the report.
+
+An empty selection produces a report with zero tests and exit code 1.
 
 ## Options
 
@@ -160,10 +202,11 @@ Options:
   --strict                 Check for missing compiled tests.
   --filter <text>          Select test paths containing text.
   --exclude <text>         Exclude test paths containing text.
+  --shard <index/total>    Select one shard of test files, starting at 1.
   --list                   List selected files without running or pruning.
   --dry-run                Preview validation and pruning without changes.
   --concurrency <n>        Limit parallel test processes. Default: auto.
-  --reporter <name>        spec (default), tap, junit, or json.
+  --reporter <name>        spec (default), tap, junit, json, or ctrf.
   -i, --isolation <mode>   Test isolation: process or none. Default: process.
   --node-args <args...>    Pass remaining args to Node test processes.
   -h, --help               Show help.

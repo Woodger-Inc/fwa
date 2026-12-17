@@ -3,19 +3,50 @@
  * Bootstrap resolves project paths and applies runtime capabilities separately.
  */
 
-import type { RunnerConfig, TestIsolation } from './config.types';
+import type { RunnerConfig, SuiteShard, TestIsolation } from './config.types';
 
-const suiteReporters = ['spec', 'tap', 'junit', 'json'] as const;
+const suiteReporters = ['spec', 'tap', 'junit', 'json', 'ctrf'] as const;
 export type SuiteReporter = typeof suiteReporters[number];
+export type DocumentReporter = 'json' | 'ctrf';
 
 /** Limit isolation to modes understood by the native runner. */
 export function isTestIsolation(value: unknown): value is TestIsolation {
   return value === 'process' || value === 'none';
 }
 
+/** Validate and snapshot a one-based shard before any output files can be removed. */
+export function resolveShard(value: unknown): SuiteShard {
+  if (
+    typeof value !== 'object'
+    || value === null
+    || Array.isArray(value)
+    || !('index' in value)
+    || !('total' in value)
+  ) {
+    throw new TypeError('shard must contain index and total.');
+  }
+
+  const { index, total } = value;
+
+  if (
+    typeof index !== 'number' || !Number.isSafeInteger(index)
+    || typeof total !== 'number' || !Number.isSafeInteger(total)
+    || index < 1 || index > total
+  ) {
+    throw new RangeError('shard requires positive safe integers with index <= total.');
+  }
+
+  return { index, total };
+}
+
 /** Validate the reporter before selecting a native or JSON formatter. */
 export function isSuiteReporter(value: unknown): value is SuiteReporter {
   return suiteReporters.some((reporter) => reporter === value);
+}
+
+/** Document reporters write one JSON object after the run, including for empty plans. */
+export function isDocumentReporter(value: SuiteReporter | undefined): value is DocumentReporter {
+  return value === 'json' || value === 'ctrf';
 }
 
 /** Check the positive unsigned 32-bit limit imposed by node:test. */

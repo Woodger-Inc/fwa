@@ -4,8 +4,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
-import { Writable } from 'node:stream';
-import { test, type TestContext } from 'node:test';
+import { PassThrough, Writable } from 'node:stream';
+import nodeTest, { test, type TestContext } from 'node:test';
 
 import {
   prepareSuite,
@@ -13,8 +13,12 @@ import {
   runPreparedSuite,
   runSuite,
   runSuiteAsync,
+  type SuitePreparationOptions,
   type SuiteRunResult
 } from './index';
+import type { createCtrfReporter } from './infrastructure/ctrf';
+
+type CtrfReport = ReturnType<ReturnType<typeof createCtrfReporter>['report']>;
 
 function createProject(t: TestContext) {
   const projectDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fwa-suite-'));
@@ -205,6 +209,175 @@ test('filters scope strict validation, execution and pruning to selected output 
   assert.ok(!fs.existsSync(pruned));
   assert.ok(fs.existsSync(excluded));
   assert.ok(fs.existsSync(other));
+});
+
+test('partitions the filtered discovery order without overlaps or omissions', (t) => {
+  const { projectDir, write } = createProject(t);
+  const files: string[] = [];
+
+  for (const name of ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h']) {
+    write(`src/${name}.test.ts`);
+    files.push(write(`dist/${name}.test.js`));
+  }
+
+  write('dist/b.spec.js');
+  const options = {
+    projectDir,
+    runnerFile: path.join(projectDir, 'dist/b.test.js'),
+    filter: '.test.',
+    exclude: 'd.test',
+    strict: true
+  };
+
+  const shards = [1, 2, 3].map((index) => (
+    prepareSuite({ ...options, shard: { index, total: 3 } }).testFiles
+  ));
+
+  assert.deepEqual(shards, [
+    [files[0], files[5]],
+    [files[2], files[6]],
+    [files[4], files[7]]
+  ]);
+  assert.deepEqual(
+    prepareSuite({ ...options, shard: { index: 1, total: 1 } }),
+    prepareSuite(options)
+  );
+});
+
+test('assigns missing strict outputs to the same shard before and after compilation', (t) => {
+  const { projectDir, write } = createProject(t);
+  write('src/a/nested.test.mts');
+  write('src/a.test.ts');
+  write('src/b.spec.cts');
+  const sibling = write('dist/a.test.js');
+  const last = write('dist/b.spec.cjs');
+  const firstShard = { projectDir, strict: true, shard: { index: 1, total: 2 } };
+  const secondShard = { projectDir, strict: true, shard: { index: 2, total: 2 } };
+
+  const preview = previewSuite(firstShard);
+
+  assert.deepEqual(preview.testFiles, [last]);
+  assert.deepEqual(preview.missingFiles, [{
+    compiled: path.join(projectDir, 'dist/a/nested.test.mjs'),
+    source: path.join(projectDir, 'src/a/nested.test.mts')
+  }]);
+  assert.throws(() => prepareSuite(firstShard), /Missing compiled tests/);
+  assert.deepEqual(prepareSuite(secondShard).testFiles, [sibling]);
+
+  const first = write('dist/a/nested.test.mjs');
+
+  assert.deepEqual(prepareSuite(firstShard).testFiles, [first, last]);
+  assert.deepEqual(prepareSuite(secondShard).testFiles, [sibling]);
+});
+
+test('lists and executes only the requested shard', (t) => {
+  const { write, cli } = createProject(t);
+  write('src/a.test.ts');
+  write('src/b.test.ts');
+  write('dist/a.test.js', "throw Error('unexpected shard');");
+  write('dist/b.test.js', "require('node:test').test('second shard', () => {});");
+
+  const list = cli('--shard', '2/2', '--list');
+  const result = cli('--shard', '2/2');
+
+  assert.equal(list.status, 0, list.stderr);
+  assert.equal(list.stdout, 'dist/b.test.js\n');
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /second shard/);
+});
+
+test('scopes stale checks and pruning to the selected shard', (t) => {
+  const { projectDir, write, cli } = createProject(t);
+  write('src/a.test.ts');
+  write('src/b.test.ts');
+  const ready = write('dist/a.test.js');
+  const stale = write('dist/b.test.js');
+  const orphan = write('dist/c.test.js');
+  const other = write('dist/d.test.js');
+  fs.utimesSync(stale, 1, 1);
+  const options = { projectDir, strict: true, prune: true, shard: { index: 1, total: 2 } };
+
+  const dry = cli('--strict', '--prune', '--shard', '1/2', '--dry-run', '--reporter', 'json');
+
+  assert.equal(dry.status, 0, dry.stderr);
+  assert.deepEqual(JSON.parse(dry.stdout), previewSuite(options));
+  assert.deepEqual(previewSuite(options).filesToPrune, [orphan]);
+  assert.ok(fs.existsSync(orphan));
+
+  const plan = prepareSuite(options);
+
+  assert.deepEqual(plan.testFiles, [ready]);
+  assert.ok(!fs.existsSync(orphan));
+  assert.ok(fs.existsSync(other));
+  assert.ok(fs.existsSync(stale));
+});
+
+test('blocks pruning in a shard with a missing strict output', (t) => {
+  const { projectDir, write } = createProject(t);
+  write('src/a.test.ts');
+  write('src/b.test.ts');
+  write('dist/b.test.js');
+  const orphan = write('dist/c.test.js');
+  const options = { projectDir, strict: true, prune: true, shard: { index: 1, total: 2 } };
+
+  assert.throws(() => prepareSuite(options), /Missing compiled tests/);
+  assert.ok(fs.existsSync(orphan));
+});
+
+test('returns an empty plan for a valid shard with no matching files', async (t) => {
+  const { projectDir, write } = createProject(t);
+  write('src/a.test.ts');
+  write('dist/a.test.js');
+
+  const result = await runSuiteAsync({ projectDir, shard: { index: 2, total: 3 } });
+
+  assert.equal(result.status, 'empty');
+  assert.equal(result.exitCode, 1);
+  assert.deepEqual(result.testFiles, []);
+});
+
+test('rejects malformed or duplicate CLI shards before pruning', (t) => {
+  const { write, cli } = createProject(t);
+  write('src/file.ts');
+  const orphan = write('dist/old.test.js');
+
+  for (const args of [
+    [], ['0/1'], ['1/0'], ['2/1'], ['1'], ['1/1.5'], ['1/2/3'], ['1/2', '--shard', '1/2']
+  ]) {
+    const result = cli('--prune', '--shard', ...args);
+
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /shard/);
+    assert.ok(fs.existsSync(orphan));
+  }
+});
+
+test('validates API shard bounds before pruning', (t) => {
+  const { projectDir, write } = createProject(t);
+  write('src/file.ts');
+  const orphan = write('dist/old.test.js');
+
+  for (const shard of [
+    null,
+    '1/2',
+    {},
+    { index: 0, total: 1 },
+    { index: 2, total: 1 },
+    { index: '1', total: 2 },
+    { index: 1, total: 1.5 },
+    { index: 1, total: Number.MAX_SAFE_INTEGER + 1 }
+  ]) {
+    const options: SuitePreparationOptions = {
+      projectDir,
+      prune: true,
+      // @ts-expect-error JavaScript callers can supply malformed shards.
+      shard
+    };
+
+    assert.throws(() => prepareSuite(options), /shard/);
+    assert.throws(() => previewSuite(options), /shard/);
+    assert.ok(fs.existsSync(orphan));
+  }
 });
 
 test('returns failure when a filter matches no tests', (t) => {
@@ -419,6 +592,158 @@ test('preserves failure status with JUnit output', (t) => {
   assert.match(junit.stdout, /<\/testsuites>/);
 });
 
+test('writes one CTRF case per test in the selected shard, including nested failures', (t) => {
+  const { write, cli } = createProject(t);
+  write('src/a.test.ts');
+  write('dist/a.test.js', "throw Error('unexpected execution');");
+  write('src/b.test.ts');
+  write('dist/b.test.js', [
+    "const { describe, test } = require('node:test');",
+    "console.log('test output');",
+    "describe('outer', () => {",
+    "  describe('inner', () => {",
+    "    test('works', () => {});",
+    "    test.skip('skipped', () => {});",
+    "    test.todo('later');",
+    "    test('broken', () => { throw Error('expected failure'); });",
+    "  });",
+    "});",
+    "test('works', () => {});"
+  ].join('\n'));
+
+  const result = cli('--strict', '--shard', '2/2', '--reporter', 'ctrf');
+
+  assert.equal(result.status, 1, result.stderr);
+  assert.ok(result.stdout.endsWith('\n'));
+  const report = JSON.parse(result.stdout) as CtrfReport;
+  const { summary, tests, tool, errors } = report.results;
+
+  assert.equal(report.reportFormat, 'CTRF');
+  assert.equal(report.specVersion, '0.3.0');
+  assert.equal(tool.name, 'fwa');
+  assert.equal(errors, undefined);
+  assert.ok(Number.isSafeInteger(summary.start) && summary.start > 0);
+  assert.ok(Number.isSafeInteger(summary.stop) && summary.stop >= summary.start);
+  assert.deepEqual(summary, {
+    tests: 5, passed: 2, failed: 1, skipped: 1, pending: 1, other: 0,
+    start: summary.start, stop: summary.stop, duration: summary.stop - summary.start
+  });
+  assert.deepEqual(tests.map(({ name, status }) => [name, status]), [
+    ['works', 'passed'],
+    ['skipped', 'skipped'],
+    ['later', 'pending'],
+    ['broken', 'failed'],
+    ['works', 'passed']
+  ]);
+  assert.deepEqual(tests[0]?.suite, ['outer', 'inner']);
+  assert.equal(tests[4]?.suite, undefined);
+  assert.match(tests[3]?.message ?? '', /expected failure/);
+  assert.match(tests[3]?.trace ?? '', /expected failure/);
+
+  for (const entry of tests) {
+    assert.equal(entry.filePath, 'dist/b.test.js');
+    assert.ok(Number.isSafeInteger(entry.duration) && entry.duration >= 0);
+  }
+});
+
+test('keeps a failing TODO pending in a successful CTRF run', (t) => {
+  const { write, cli } = createProject(t);
+  write('src/example.test.ts');
+  write('dist/example.test.js', [
+    "const { test } = require('node:test');",
+    "test('later', { todo: true }, () => { throw Error('unfinished'); });"
+  ].join('\n'));
+
+  const result = cli('--reporter', 'ctrf');
+
+  assert.equal(result.status, 0, result.stderr);
+  const { summary, tests } = (JSON.parse(result.stdout) as CtrfReport).results;
+
+  assert.equal(summary.failed, 0);
+  assert.equal(summary.pending, 1);
+  assert.equal(tests[0]?.status, 'pending');
+});
+
+test('reports a failing suite hook as a CTRF error without inventing a test', (t) => {
+  const { write, cli } = createProject(t);
+  write('src/hook.test.ts');
+  write('dist/hook.test.js', [
+    "const { describe, test, after } = require('node:test');",
+    "describe('suite', () => {",
+    "  test('works', () => {});",
+    "  after(() => { throw Error('broken teardown'); });",
+    "});"
+  ].join('\n'));
+
+  const result = cli('--reporter', 'ctrf');
+
+  assert.equal(result.status, 1, result.stderr);
+  const { summary, errors } = (JSON.parse(result.stdout) as CtrfReport).results;
+
+  assert.equal(summary.tests, 1);
+  assert.equal(summary.passed, 1);
+  assert.match(errors?.[0]?.message ?? '', /broken teardown/);
+});
+
+test('writes an empty CTRF report for an empty shard and preserves exit code 1', (t) => {
+  const { write, cli } = createProject(t);
+  write('src/ok.test.ts');
+  write('dist/ok.test.js');
+
+  const result = cli('--reporter', 'ctrf', '--shard', '2/2');
+
+  assert.equal(result.status, 1, result.stderr);
+  const { summary, tests } = (JSON.parse(result.stdout) as CtrfReport).results;
+
+  assert.equal(summary.tests, 0);
+  assert.deepEqual(tests, []);
+});
+
+test('reports CTRF cancellation and preserves API events without a native summary', async (t) => {
+  const { projectDir, write } = createProject(t);
+  write('src/example.test.ts');
+  const file = write('dist/example.test.js');
+  const stream = new PassThrough({ objectMode: true });
+  const output = new PassThrough();
+  const events: string[] = [];
+  const code = process.exitCode;
+  let written = '';
+
+  output.on('data', (chunk: Buffer) => {
+    written += chunk.toString();
+  });
+  t.mock.method(nodeTest, 'run', () => stream);
+
+  const run = runSuiteAsync({
+    projectDir,
+    reporter: 'ctrf',
+    output,
+    onEvent: ({ type }) => events.push(type)
+  });
+
+  stream.emit('test:start', { name: 'timeout', nesting: 0 });
+  stream.emit('test:fail', {
+    file, name: 'timeout', nesting: 0,
+    details: { duration_ms: 9.6, error: { failureType: 'testTimeoutFailure' } }
+  });
+  stream.end();
+
+  const result = await run;
+  const { summary, tests } = (JSON.parse(written) as CtrfReport).results;
+
+  assert.equal(result.status, 'failed');
+  assert.equal(result.counts.cancelled, 1);
+  assert.deepEqual(events, ['fail', 'summary']);
+  assert.equal(summary.other, 1);
+  assert.deepEqual(tests, [{
+    name: 'timeout', status: 'other', rawStatus: 'cancelled', duration: 10,
+    filePath: 'dist/example.test.js'
+  }]);
+  assert.equal(output.writableEnded, false);
+  assert.equal(output.listenerCount('error'), 0);
+  assert.equal(process.exitCode, code);
+});
+
 test('keeps caller-owned JSON output open for empty plans', async (t) => {
   const { projectDir, write } = createProject(t);
   write('src/ok.test.ts');
@@ -444,24 +769,26 @@ test('keeps caller-owned JSON output open for empty plans', async (t) => {
   assert.equal(process.exitCode, code);
 });
 
-test('rejects JSON write errors for empty plans without setting the exit code', async (t) => {
-  const { projectDir, write } = createProject(t);
-  write('src/ok.test.ts');
-  write('dist/ok.test.js');
-  const plan = prepareSuite({ projectDir, filter: 'absent' });
-  const code = process.exitCode;
-  const broken = new Writable({
-    write(_chunk, _encoding, callback) {
-      callback(new Error('JSON output failed'));
-    }
-  });
+for (const reporter of ['json', 'ctrf'] as const) {
+  test(`rejects ${reporter} write errors without setting the exit code`, async (t) => {
+    const { projectDir, write } = createProject(t);
+    write('src/ok.test.ts');
+    write('dist/ok.test.js');
+    const plan = prepareSuite({ projectDir, filter: 'absent' });
+    const code = process.exitCode;
+    const broken = new Writable({
+      write(_chunk, _encoding, callback) {
+        callback(new Error('Report output failed'));
+      }
+    });
 
-  await assert.rejects(runPreparedSuite(plan, {
-    output: broken,
-    reporter: 'json'
-  }), /JSON output failed/);
-  assert.equal(process.exitCode, code);
-});
+    await assert.rejects(runPreparedSuite(plan, {
+      output: broken,
+      reporter
+    }), /Report output failed/);
+    assert.equal(process.exitCode, code);
+  });
+}
 
 for (const [name, value] of [
   ['prune', 'false'],
@@ -514,7 +841,8 @@ test('rejects invalid CLI execution settings before pruning', (t) => {
   for (const args of [
     ['--concurrency', '0'], ['--concurrency', '1.5'], ['--concurrency', '2e3'],
     ['--concurrency', '2', '--concurrency', '3'], ['--reporter', 'missing'],
-    ['--reporter', 'tap', '--list'], ['--reporter', 'json', '--reporter', 'spec']
+    ['--reporter', 'tap', '--list'], ['--reporter', 'json', '--reporter', 'spec'],
+    ['--reporter', 'ctrf', '--list'], ['--dry-run', '--reporter', 'ctrf']
   ]) {
     const result = cli('--prune', ...args);
 

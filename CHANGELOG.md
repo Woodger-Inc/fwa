@@ -1,5 +1,25 @@
 # Changelog
 
+## 2.2.1
+
+- Added `--shard index/total` and the `shard` API option with the exported
+  `SuiteShard` type to split selected test files across CI workers. Previews,
+  validation, and pruning use the same partition as execution.
+- Added `--reporter ctrf` and `reporter: 'ctrf'` for CTRF 0.3.0 reports with
+  individual test results, suite paths, durations, and failure details.
+- Added FWA 1 Working Draft 0.1 on discovery, validation, and execution of
+  compiled test suites.
+- Updated the README badges for npm, Node.js, TypeScript, and the license.
+- Updated `@types/node` to 26.6.12 and its dependency `undici-types` to 8.9.0.
+
+### Upgrade notes
+
+- By default, `fwa` still runs all selected files and uses the `spec` reporter.
+  If you handle every `SuiteReporter` value explicitly, add a case for `'ctrf'`.
+- Shard indices start at 1. An empty shard exits with code 1. When combining
+  `--shard` with `--prune`, give each worker a separate copy of the same build
+  so deletions cannot change file assignments on other workers.
+
 ## 2.2.0
 
 - Added `--strict` to detect missing compiled tests using the selected

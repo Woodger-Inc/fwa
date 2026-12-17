@@ -7,7 +7,8 @@ import {
   defaultRunnerConfig,
   isSuiteReporter,
   isTestIsolation,
-  isValidConcurrency
+  isValidConcurrency,
+  resolveShard
 } from '../config';
 import type {
   SuitePreparationOptions,
@@ -48,10 +49,11 @@ function renderHelp(): string {
     '  --strict                 Check for missing compiled tests.',
     '  --filter <text>          Select test paths containing text.',
     '  --exclude <text>         Exclude test paths containing text.',
+    '  --shard <index/total>    Select one shard of test files, starting at 1.',
     '  --list                   List selected files without running or pruning.',
     '  --dry-run                Preview validation and pruning without changes.',
     '  --concurrency <n>        Limit parallel test processes. Default: auto.',
-    '  --reporter <name>        spec (default), tap, junit, or json.',
+    '  --reporter <name>        spec (default), tap, junit, json, or ctrf.',
     `  -i, --isolation <mode>   Test isolation: process or none. Default: ${defaultRunnerConfig.nodeTest.defaultIsolation}.`,
     '  --node-args <args...>    Pass remaining args to Node test processes.',
     '  -h, --help               Show help.',
@@ -190,6 +192,17 @@ function parseSuiteArgs(options: RunCliOptions): {
       case '--exclude':
         suite.exclude = readValue(flag);
         break;
+      case '--shard': {
+        const value = readValue(flag);
+        const match = /^([1-9]\d*)\/([1-9]\d*)$/.exec(value);
+
+        if (!match) {
+          throw new Error('Option --shard expects index/total, for example 1/3.');
+        }
+
+        suite.shard = resolveShard({ index: Number(match[1]), total: Number(match[2]) });
+        break;
+      }
       case '--concurrency': {
         const value = readValue(flag);
 
@@ -204,7 +217,7 @@ function parseSuiteArgs(options: RunCliOptions): {
         const value = readValue(flag);
 
         if (!isSuiteReporter(value)) {
-          throw new Error('Option --reporter expects "spec", "tap", "junit" or "json".');
+          throw new Error('Option --reporter expects "spec", "tap", "junit", "json" or "ctrf".');
         }
 
         suite.reporter = value;
@@ -249,7 +262,10 @@ function parseSuiteArgs(options: RunCliOptions): {
     throw new Error(`Unexpected arguments: ${roots.slice(1).join(' ')}`);
   }
 
-  if (preview !== undefined && (suite.reporter === 'tap' || suite.reporter === 'junit')) {
+  if (
+    preview !== undefined && suite.reporter !== undefined
+    && suite.reporter !== 'spec' && suite.reporter !== 'json'
+  ) {
     throw new Error('Preview modes support only text or --reporter json.');
   }
 

@@ -11,6 +11,7 @@ import type {
 } from './application/run-suite';
 
 export type { SuiteReporter } from './config';
+export type { SuiteShard } from './config.types';
 
 export type {
   AsyncSuiteRunnerOptions,

@@ -6,7 +6,7 @@
 import path from 'node:path';
 import process from 'node:process';
 
-import { defaultRunnerConfig } from '../config';
+import { defaultRunnerConfig, isDocumentReporter, resolveShard } from '../config';
 import {
   discoverSuiteFiles,
   prepareSuiteUseCase,
@@ -24,8 +24,10 @@ import {
   assertInProcessRunAvailable,
   runNodeTestFiles,
   runNodeTestFilesAsync,
-  writeJsonReport
+  writeJsonReport,
+  type NodeTestObserver
 } from '../infrastructure/node-test';
+import { createCtrfReporter } from '../infrastructure/ctrf';
 import {
   assertDirectory,
   checkCompiledTests,
@@ -44,7 +46,7 @@ import { assertExplicitNodeTestOptionsSupported } from '../infrastructure/node-r
  */
 export function resolveSuiteOptions(options: SuiteRunnerOptions): ResolvedSuiteRunnerOptions {
   const projectDir = path.resolve(options.projectDir);
-  const { prune, strict, runnerFile, log } = options;
+  const { prune, strict, runnerFile, log, shard } = options;
 
   for (const [name, value] of Object.entries({ prune, strict })) {
     if (value !== undefined && typeof value !== 'boolean') {
@@ -74,6 +76,10 @@ export function resolveSuiteOptions(options: SuiteRunnerOptions): ResolvedSuiteR
     isolation: options.isolation ?? defaultRunnerConfig.nodeTest.defaultIsolation,
     nodeArgs: options.nodeArgs ?? defaultRunnerConfig.nodeTest.defaultNodeArgs
   };
+
+  if (shard !== undefined) {
+    resolvedOptions.shard = resolveShard(shard);
+  }
 
   for (const name of ['filter', 'exclude'] as const) {
     const value = options[name];
@@ -189,8 +195,8 @@ function resolveExecutionOptions(
 /**
  * Executes a previously prepared plan and returns structured test results.
  *
- * The library does not write output or mutate `process.exitCode`; callers can
- * opt into native reporter output with `output` or consume normalized events.
+ * Callers can opt into reporter output with `output` or consume normalized
+ * events. The library leaves `process.exitCode` unchanged.
  */
 export async function runPreparedSuite(
   plan: SuitePlan,
@@ -198,10 +204,14 @@ export async function runPreparedSuite(
 ): Promise<SuiteRunResult> {
   assertAsyncOptions(options);
 
-  const result = executePlan(plan, resolveExecutionOptions(options));
+  const { reporter, output } = options;
+  const ctrf = reporter === 'ctrf' && output !== undefined
+    ? createCtrfReporter(plan.projectDir)
+    : undefined;
+  const result = executePlan(plan, resolveExecutionOptions(options), ctrf?.observer);
 
-  if (options.reporter === 'json' && options.output !== undefined) {
-    return writeJsonReport(options.output, result);
+  if (output !== undefined && isDocumentReporter(reporter)) {
+    return writeJsonReport(output, result, ctrf?.report);
   }
 
   return result;
@@ -210,7 +220,8 @@ export async function runPreparedSuite(
 /** Translate native results into suite status without modifying process state. */
 async function executePlan(
   plan: SuitePlan,
-  executionOptions: ReturnType<typeof resolveExecutionOptions>
+  executionOptions: ReturnType<typeof resolveExecutionOptions>,
+  observer?: NodeTestObserver
 ): Promise<SuiteRunResult> {
   if (plan.testFiles.length === 0) {
     return createEmptySuiteResult(plan.testFiles);
@@ -220,7 +231,8 @@ async function executePlan(
     [...plan.testFiles],
     executionOptions.isolation,
     executionOptions.nodeArgs,
-    executionOptions
+    executionOptions,
+    observer
   );
 
   return {
@@ -262,9 +274,9 @@ export function runSuite(options: SuiteRunnerOptions): void {
   const warn = (message: string): void => console.warn(message);
   const { reporter, concurrency } = options;
 
-  if (reporter === 'json') {
-    // Preserve synchronous preparation errors while sharing the JSON result
-    // and summary fallback with the asynchronous API.
+  if (isDocumentReporter(reporter)) {
+    // Preserve synchronous preparation errors while sharing the document
+    // reporters and summary fallback with the asynchronous API.
     const plan = prepareSuiteUseCase(resolved, { ...preparationDependencies, warn });
 
     if (!plan.testFiles.length) {
