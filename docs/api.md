@@ -153,7 +153,10 @@ import { prepareSuite, runPreparedSuite, type SuiteShard } from 'fwa';
 
 const shard: SuiteShard = { index: 1, total: 3 };
 const plan = prepareSuite({ projectDir: process.cwd(), strict: true, shard });
-const result = await runPreparedSuite(plan);
+const result = await runPreparedSuite(plan, {
+  reporter: 'ctrf',
+  output: process.stdout
+});
 ```
 
 The plan already contains the [selected shard](usage.md#split-a-run-across-ci-workers).
@@ -179,11 +182,15 @@ process isolation, `1` runs test files sequentially. Omitting the option
 keeps automatic concurrency.
 
 The exported `SuiteReporter` type accepts `'spec'` (default), `'tap'`,
-`'junit'`, and `'json'`. The first three use Node.js reporters. JSON emits one
+`'junit'`, `'json'`, and `'ctrf'`. The first three use Node.js reporters. JSON emits one
 newline-terminated `SuiteRunResult` with `status`, `exitCode`, `testFiles`,
-`counts`, and `durationMs`. Use `onEvent` for individual test events.
-Asynchronous calls remain silent unless you provide `output`, even when
-you select a reporter. The returned result is independent of the format.
+`counts`, and `durationMs`.
+
+Set `reporter: 'ctrf'` to write a [CTRF report](usage.md#ctrf-reports) with
+per-test results. The reporter collects the selected tests in memory and
+writes one JSON document when execution ends. You can still use `onEvent`
+to receive events during the run. Asynchronous calls remain silent unless
+you provide `output`. The returned `SuiteRunResult` is independent of the format.
 
 ## TypeScript Project Config
 

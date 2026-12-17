@@ -53,7 +53,7 @@ function renderHelp(): string {
     '  --list                   List selected files without running or pruning.',
     '  --dry-run                Preview validation and pruning without changes.',
     '  --concurrency <n>        Limit parallel test processes. Default: auto.',
-    '  --reporter <name>        spec (default), tap, junit, or json.',
+    '  --reporter <name>        spec (default), tap, junit, json, or ctrf.',
     `  -i, --isolation <mode>   Test isolation: process or none. Default: ${defaultRunnerConfig.nodeTest.defaultIsolation}.`,
     '  --node-args <args...>    Pass remaining args to Node test processes.',
     '  -h, --help               Show help.',
@@ -217,7 +217,7 @@ function parseSuiteArgs(options: RunCliOptions): {
         const value = readValue(flag);
 
         if (!isSuiteReporter(value)) {
-          throw new Error('Option --reporter expects "spec", "tap", "junit" or "json".');
+          throw new Error('Option --reporter expects "spec", "tap", "junit", "json" or "ctrf".');
         }
 
         suite.reporter = value;
@@ -262,7 +262,10 @@ function parseSuiteArgs(options: RunCliOptions): {
     throw new Error(`Unexpected arguments: ${roots.slice(1).join(' ')}`);
   }
 
-  if (preview !== undefined && (suite.reporter === 'tap' || suite.reporter === 'junit')) {
+  if (
+    preview !== undefined && suite.reporter !== undefined
+    && suite.reporter !== 'spec' && suite.reporter !== 'json'
+  ) {
     throw new Error('Preview modes support only text or --reporter json.');
   }
 

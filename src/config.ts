@@ -5,8 +5,9 @@
 
 import type { RunnerConfig, SuiteShard, TestIsolation } from './config.types';
 
-const suiteReporters = ['spec', 'tap', 'junit', 'json'] as const;
+const suiteReporters = ['spec', 'tap', 'junit', 'json', 'ctrf'] as const;
 export type SuiteReporter = typeof suiteReporters[number];
+export type DocumentReporter = 'json' | 'ctrf';
 
 /** Limit isolation to modes understood by the native runner. */
 export function isTestIsolation(value: unknown): value is TestIsolation {
@@ -41,6 +42,11 @@ export function resolveShard(value: unknown): SuiteShard {
 /** Validate the reporter before selecting a native or JSON formatter. */
 export function isSuiteReporter(value: unknown): value is SuiteReporter {
   return suiteReporters.some((reporter) => reporter === value);
+}
+
+/** Document reporters write one JSON object after the run, including for empty plans. */
+export function isDocumentReporter(value: SuiteReporter | undefined): value is DocumentReporter {
+  return value === 'json' || value === 'ctrf';
 }
 
 /** Check the positive unsigned 32-bit limit imposed by node:test. */

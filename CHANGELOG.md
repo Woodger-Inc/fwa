@@ -5,6 +5,8 @@
 - Added `--shard index/total` and the `shard` API option to split selected
   test files across CI workers. Previews, validation, and pruning use the
   same partition as execution.
+- Added `--reporter ctrf` and `reporter: 'ctrf'` for CTRF 0.3.0 reports with
+  individual test results, suite paths, durations, and failure details.
 
 ## 2.2.0
 

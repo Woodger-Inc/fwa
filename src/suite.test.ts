@@ -4,8 +4,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
-import { Writable } from 'node:stream';
-import { test, type TestContext } from 'node:test';
+import { PassThrough, Writable } from 'node:stream';
+import nodeTest, { test, type TestContext } from 'node:test';
 
 import {
   prepareSuite,
@@ -16,6 +16,9 @@ import {
   type SuitePreparationOptions,
   type SuiteRunResult
 } from './index';
+import type { createCtrfReporter } from './infrastructure/ctrf';
+
+type CtrfReport = ReturnType<ReturnType<typeof createCtrfReporter>['report']>;
 
 function createProject(t: TestContext) {
   const projectDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fwa-suite-'));
@@ -589,6 +592,158 @@ test('preserves failure status with JUnit output', (t) => {
   assert.match(junit.stdout, /<\/testsuites>/);
 });
 
+test('writes one CTRF case per test in the selected shard, including nested failures', (t) => {
+  const { write, cli } = createProject(t);
+  write('src/a.test.ts');
+  write('dist/a.test.js', "throw Error('unexpected execution');");
+  write('src/b.test.ts');
+  write('dist/b.test.js', [
+    "const { describe, test } = require('node:test');",
+    "console.log('test output');",
+    "describe('outer', () => {",
+    "  describe('inner', () => {",
+    "    test('works', () => {});",
+    "    test.skip('skipped', () => {});",
+    "    test.todo('later');",
+    "    test('broken', () => { throw Error('expected failure'); });",
+    "  });",
+    "});",
+    "test('works', () => {});"
+  ].join('\n'));
+
+  const result = cli('--strict', '--shard', '2/2', '--reporter', 'ctrf');
+
+  assert.equal(result.status, 1, result.stderr);
+  assert.ok(result.stdout.endsWith('\n'));
+  const report = JSON.parse(result.stdout) as CtrfReport;
+  const { summary, tests, tool, errors } = report.results;
+
+  assert.equal(report.reportFormat, 'CTRF');
+  assert.equal(report.specVersion, '0.3.0');
+  assert.equal(tool.name, 'fwa');
+  assert.equal(errors, undefined);
+  assert.ok(Number.isSafeInteger(summary.start) && summary.start > 0);
+  assert.ok(Number.isSafeInteger(summary.stop) && summary.stop >= summary.start);
+  assert.deepEqual(summary, {
+    tests: 5, passed: 2, failed: 1, skipped: 1, pending: 1, other: 0,
+    start: summary.start, stop: summary.stop, duration: summary.stop - summary.start
+  });
+  assert.deepEqual(tests.map(({ name, status }) => [name, status]), [
+    ['works', 'passed'],
+    ['skipped', 'skipped'],
+    ['later', 'pending'],
+    ['broken', 'failed'],
+    ['works', 'passed']
+  ]);
+  assert.deepEqual(tests[0]?.suite, ['outer', 'inner']);
+  assert.equal(tests[4]?.suite, undefined);
+  assert.match(tests[3]?.message ?? '', /expected failure/);
+  assert.match(tests[3]?.trace ?? '', /expected failure/);
+
+  for (const entry of tests) {
+    assert.equal(entry.filePath, 'dist/b.test.js');
+    assert.ok(Number.isSafeInteger(entry.duration) && entry.duration >= 0);
+  }
+});
+
+test('keeps a failing TODO pending in a successful CTRF run', (t) => {
+  const { write, cli } = createProject(t);
+  write('src/example.test.ts');
+  write('dist/example.test.js', [
+    "const { test } = require('node:test');",
+    "test('later', { todo: true }, () => { throw Error('unfinished'); });"
+  ].join('\n'));
+
+  const result = cli('--reporter', 'ctrf');
+
+  assert.equal(result.status, 0, result.stderr);
+  const { summary, tests } = (JSON.parse(result.stdout) as CtrfReport).results;
+
+  assert.equal(summary.failed, 0);
+  assert.equal(summary.pending, 1);
+  assert.equal(tests[0]?.status, 'pending');
+});
+
+test('reports a failing suite hook as a CTRF error without inventing a test', (t) => {
+  const { write, cli } = createProject(t);
+  write('src/hook.test.ts');
+  write('dist/hook.test.js', [
+    "const { describe, test, after } = require('node:test');",
+    "describe('suite', () => {",
+    "  test('works', () => {});",
+    "  after(() => { throw Error('broken teardown'); });",
+    "});"
+  ].join('\n'));
+
+  const result = cli('--reporter', 'ctrf');
+
+  assert.equal(result.status, 1, result.stderr);
+  const { summary, errors } = (JSON.parse(result.stdout) as CtrfReport).results;
+
+  assert.equal(summary.tests, 1);
+  assert.equal(summary.passed, 1);
+  assert.match(errors?.[0]?.message ?? '', /broken teardown/);
+});
+
+test('writes an empty CTRF report for an empty shard and preserves exit code 1', (t) => {
+  const { write, cli } = createProject(t);
+  write('src/ok.test.ts');
+  write('dist/ok.test.js');
+
+  const result = cli('--reporter', 'ctrf', '--shard', '2/2');
+
+  assert.equal(result.status, 1, result.stderr);
+  const { summary, tests } = (JSON.parse(result.stdout) as CtrfReport).results;
+
+  assert.equal(summary.tests, 0);
+  assert.deepEqual(tests, []);
+});
+
+test('reports CTRF cancellation and preserves API events without a native summary', async (t) => {
+  const { projectDir, write } = createProject(t);
+  write('src/example.test.ts');
+  const file = write('dist/example.test.js');
+  const stream = new PassThrough({ objectMode: true });
+  const output = new PassThrough();
+  const events: string[] = [];
+  const code = process.exitCode;
+  let written = '';
+
+  output.on('data', (chunk: Buffer) => {
+    written += chunk.toString();
+  });
+  t.mock.method(nodeTest, 'run', () => stream);
+
+  const run = runSuiteAsync({
+    projectDir,
+    reporter: 'ctrf',
+    output,
+    onEvent: ({ type }) => events.push(type)
+  });
+
+  stream.emit('test:start', { name: 'timeout', nesting: 0 });
+  stream.emit('test:fail', {
+    file, name: 'timeout', nesting: 0,
+    details: { duration_ms: 9.6, error: { failureType: 'testTimeoutFailure' } }
+  });
+  stream.end();
+
+  const result = await run;
+  const { summary, tests } = (JSON.parse(written) as CtrfReport).results;
+
+  assert.equal(result.status, 'failed');
+  assert.equal(result.counts.cancelled, 1);
+  assert.deepEqual(events, ['fail', 'summary']);
+  assert.equal(summary.other, 1);
+  assert.deepEqual(tests, [{
+    name: 'timeout', status: 'other', rawStatus: 'cancelled', duration: 10,
+    filePath: 'dist/example.test.js'
+  }]);
+  assert.equal(output.writableEnded, false);
+  assert.equal(output.listenerCount('error'), 0);
+  assert.equal(process.exitCode, code);
+});
+
 test('keeps caller-owned JSON output open for empty plans', async (t) => {
   const { projectDir, write } = createProject(t);
   write('src/ok.test.ts');
@@ -614,24 +769,26 @@ test('keeps caller-owned JSON output open for empty plans', async (t) => {
   assert.equal(process.exitCode, code);
 });
 
-test('rejects JSON write errors for empty plans without setting the exit code', async (t) => {
-  const { projectDir, write } = createProject(t);
-  write('src/ok.test.ts');
-  write('dist/ok.test.js');
-  const plan = prepareSuite({ projectDir, filter: 'absent' });
-  const code = process.exitCode;
-  const broken = new Writable({
-    write(_chunk, _encoding, callback) {
-      callback(new Error('JSON output failed'));
-    }
-  });
+for (const reporter of ['json', 'ctrf'] as const) {
+  test(`rejects ${reporter} write errors without setting the exit code`, async (t) => {
+    const { projectDir, write } = createProject(t);
+    write('src/ok.test.ts');
+    write('dist/ok.test.js');
+    const plan = prepareSuite({ projectDir, filter: 'absent' });
+    const code = process.exitCode;
+    const broken = new Writable({
+      write(_chunk, _encoding, callback) {
+        callback(new Error('Report output failed'));
+      }
+    });
 
-  await assert.rejects(runPreparedSuite(plan, {
-    output: broken,
-    reporter: 'json'
-  }), /JSON output failed/);
-  assert.equal(process.exitCode, code);
-});
+    await assert.rejects(runPreparedSuite(plan, {
+      output: broken,
+      reporter
+    }), /Report output failed/);
+    assert.equal(process.exitCode, code);
+  });
+}
 
 for (const [name, value] of [
   ['prune', 'false'],
@@ -684,7 +841,8 @@ test('rejects invalid CLI execution settings before pruning', (t) => {
   for (const args of [
     ['--concurrency', '0'], ['--concurrency', '1.5'], ['--concurrency', '2e3'],
     ['--concurrency', '2', '--concurrency', '3'], ['--reporter', 'missing'],
-    ['--reporter', 'tap', '--list'], ['--reporter', 'json', '--reporter', 'spec']
+    ['--reporter', 'tap', '--list'], ['--reporter', 'json', '--reporter', 'spec'],
+    ['--reporter', 'ctrf', '--list'], ['--dry-run', '--reporter', 'ctrf']
   ]) {
     const result = cli('--prune', ...args);
 

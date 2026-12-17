@@ -181,7 +181,7 @@ export function assertExplicitNodeTestOptionsSupported(
   }
 
   if (options.reporter !== undefined && !isSuiteReporter(options.reporter)) {
-    throw new TypeError('reporter must be "spec", "tap", "junit" or "json".');
+    throw new TypeError('reporter must be "spec", "tap", "junit", "json" or "ctrf".');
   }
 
   if (options.isolation !== undefined) {
