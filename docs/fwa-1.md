@@ -228,6 +228,28 @@ that a source exists, including an alias for the same file. Where a separate
 source cannot be established, the system shall classify the artifact as an
 orphan or report the unresolved association.
 
+[Figure 1](#figure-1) illustrates a mapping that preserves relative
+directories under [5.1.1](#clause-5-1-1). Each `a.test.ts` has a matching
+output in its own directory. The source `unit/b.test.ts` lacks its output,
+while `api/b.test.js` lacks a source in `api`.
+
+<a name="figure-1"></a>
+
+<details open>
+<summary>Figure 1 — Source and artifact correspondence</summary>
+
+```text
+  Source under src/            Artifact under dist/  Finding
+  -----------------            --------------------  --------------
+
+  unit/a.test.ts        ---->  unit/a.test.js        Matched
+  unit/b.test.ts        ---->  (absent)              Missing output
+  api/a.test.ts         ---->  api/a.test.js         Matched
+  (absent)              <----  api/b.test.js         Orphan
+```
+
+</details>
+
 ### 5.2 Competing inputs
 
 <a name="clause-5-2-1"></a>
@@ -307,6 +329,38 @@ output and the source or inventory entry that requires it.
 inventory independently of which outputs remain at inspection time. A run
 confined to discovered artifacts shall make no claim that all required
 outputs were present.
+
+[Figure 2](#figure-2) shows the checks for one identifier when completeness
+verification is enabled. An inspection error leaves the classification
+unresolved ([4.2.2](#clause-4-2-2)). An absent required output is missing
+([7.2.1](#clause-7-2-1)). A present output without a source is an orphan.
+For a matched pair, the freshness check in [7.1.1](#clause-7-1-1)
+distinguishes outdated outputs from eligible ones.
+
+<a name="figure-2"></a>
+
+<details open>
+<summary>Figure 2 — Artifact validation</summary>
+
+```text
+Selected identifier
+  |
+  +-- Inspection error ----------------------> Unresolved
+  |
+  +-- Required output absent ----------------> Missing output
+  |
+  +-- Output present
+        |
+        +-- No matching source --------------> Orphan
+        |
+        +-- Source matched
+              |
+              +-- Freshness check failed ----> Outdated output
+              |
+              +-- Freshness check passed ----> Eligible
+```
+
+</details>
 
 [Table 2](#table-2) summarizes how the observations affect admission.
 
@@ -389,6 +443,42 @@ that records paths alone, the operator shall maintain the assessed build
 or prepare a new plan after a change. An executor claiming automatic
 change detection shall reject or revalidate an affected plan before use.
 
+[Figure 3](#figure-3) follows one local selection from discovery to
+reporting. Failed validation prevents removal ([8.1.1](#clause-8-1-1)).
+If an authorized removal fails, preparation stops before any test loads
+([8.2.2](#clause-8-2-2)). After successful preparation, only a
+nonempty plan reaches the engine under [9.1.1](#clause-9-1-1) and
+[11.1.1](#clause-11-1-1).
+
+<a name="figure-3"></a>
+
+<details open>
+<summary>Figure 3 — Execution lifecycle</summary>
+
+```text
+Discover and select artifacts
+    |
+    v
+Validate local selection ----------- blocked ---> No removal or execution
+    |
+    | passed
+    v
+Remove authorized orphans, if any -- failure ---> No execution
+    |
+    | complete
+    v
+Form execution plan ---------------- empty -----> Report empty selection
+    |
+    | nonempty
+    v
+Execute plan
+    |
+    v
+Report run outcome
+```
+
+</details>
+
 ### 9.2 Execution controls
 
 <a name="clause-9-2-1"></a>
@@ -440,6 +530,42 @@ for every assigned shard of the same build and selection. It shall withhold
 success for an absent result, conflicting results, an unsuccessful worker
 or a result from another build. A retransmission shall not increase coverage.
 An individual worker's success establishes only its local outcome.
+
+[Figure 4](#figure-4) illustrates one assignment rule for nine identifiers.
+The three workers take every third entry, starting at positions one, two
+and three respectively. Each identifier belongs to exactly one worker
+under [10.2.1](#clause-10-2-1). The coordinator checks coverage and each
+worker's result before declaring the logical run successful
+([10.2.2](#clause-10-2-2)).
+
+<a name="figure-4"></a>
+
+<details open>
+<summary>Figure 4 — Distributed execution</summary>
+
+```text
+                  [ A B C D E F G H I ]
+                            |
+                  Round-robin assignment
+                            |
+        +-------------------+-------------------+
+        |                   |                   |
+        v                   v                   v
+    Worker 1            Worker 2            Worker 3
+    [ A D G ]           [ B E H ]           [ C F I ]
+        |                   |                   |
+    Result 1            Result 2            Result 3
+        |                   |                   |
+        +-------------------+-------------------+
+                            |
+                            v
+                Verify coverage and results
+                            |
+                            v
+                   Logical run outcome
+```
+
+</details>
 
 ## 11 Result reporting and failure semantics
 
@@ -727,13 +853,13 @@ finding identifies the affected provisions and the repeated checks.
 
 A build inventory requires `a`, `b` and `c`. Storage contains `a`, `c` and
 `old`. The latter has no source. The two inventories have the same size.
-[Figure 1](#figure-1) shows the discrepancies revealed by comparing
+[Figure 5](#figure-5) shows the discrepancies revealed by comparing
 identifiers.
 
-<a name="figure-1"></a>
+<a name="figure-5"></a>
 
 <details open>
-<summary>Figure 1 — Comparison before authorized removal</summary>
+<summary>Figure 5 — Comparison before authorized removal</summary>
 
 ```text
 Expected    a    b    c    -
@@ -753,7 +879,7 @@ how one observation can support separate findings.
 
 <a name="table-b-1"></a>
 
-*Table B.1 — Illustrative assessment record for Figure 1*
+*Table B.1 — Illustrative assessment record for Figure 5*
 
 | Clause | Procedure | Required outcome | Example observation | Finding |
 | --- | --- | --- | --- | --- |
