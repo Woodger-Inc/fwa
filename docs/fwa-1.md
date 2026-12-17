@@ -810,79 +810,83 @@ from its tracked sources with its own `tsconfig.json`.
   apply only to this revision. Both revisions carry the same package
   version string.
 
-The fixture used `rootDir` = `src`, `outDir` = `dist`, `module` = `Node20`,
-`target` = `ES2023`, `types` = `["node"]`, `strict` = `true` and
-`include` = `["src/**/*.ts"]`. The compiler's `strict` setting and the
-runner's `--strict` option are independent.
+#### C.1.1 Initial conditions
 
-Create `src/a.test.ts` as shown below and repeat for `b` and `c`, replacing
-the marker and case name in each file.
+The project contained three source tests, `src/a.test.ts`, `src/b.test.ts`
+and `src/c.test.ts`. Each module registered one passing case named after
+its identifier. In the tables, `a`, `b` and `c` denote the corresponding
+JavaScript artifacts in `dist`, such as `dist/a.test.js`.
 
-```ts
-import { test } from 'node:test';
-import { writeFileSync } from 'node:fs';
+The compiler used `src` as the source root and `dist` as the output root.
+It included all `.ts` files under the source root, including subdirectories.
+The build used the Node20 module setting, an ES2023 target, Node.js type
+definitions and strict type checking. The runner's completeness check
+could be enabled independently of the compiler settings.
 
-writeFileSync('a.loaded', String(process.pid));
-test('a', () => {});
-```
+#### C.1.2 Trial procedure
 
-Run `tsc -p . --listEmittedFiles` and retain the three emitted paths as
-the independent inventory. Use a fresh copy for each trial. Set source
-modification times to 1700000000 and output times to 1700000010 in Unix
-seconds. Run `node <runner>/dist/bin.js` from the fixture root with the
-listed options and default process isolation.
+1. The evaluator compiled the project and retained the compiler's list of
+   three emitted paths as the independent inventory.
+2. Each trial started from a fresh copy of the build with no load markers.
+   Source modification times were set to 1700000000 and output times to
+   1700000010 in Unix seconds.
+3. The evaluator applied the change specified for the trial. For trials
+   involving an orphan, the evaluator added `dist/old.test.js` without a
+   corresponding source. Loading this artifact would create `old.loaded`
+   and then raise an error.
+4. The evaluator started the selected runner revision from the project
+   root with the indicated settings and default process isolation.
 
-In the tables, `a` denotes `dist/a.test.js` and likewise for the other
-identifiers. A marker records module loading. Its presence establishes
-neither load order nor the number of loads. For an orphan trial add
-`dist/old.test.js` without a source, with code that writes `old.loaded`
-and throws if loaded.
+#### C.1.3 Observations
+
+On loading, each test module wrote its process identifier to a separate
+marker file in the project root, such as `a.loaded`. This happened before
+test registration. The evaluator recorded the markers, exit code,
+diagnostics and remaining artifacts. A marker establishes that a module
+loaded. It gives no evidence of load order, repeated loads or case success.
 
 ### C.2 Observations common to R and D
 
 [Table C.1](#table-c-1) records the results reproduced on both revisions.
+Under the default settings, the runner checked the discovered artifacts
+without requiring all expected outputs or authorizing orphan removal.
 
 <a name="table-c-1"></a>
 
 *Table C.1 — Preparation and admission observations on both revisions*
 
-| ID | Change to the fixture | Runner options | Exit | Load markers | Other evidence |
+| ID | Change to the fixture | Trial conditions | Exit | Load markers | Other evidence |
 | --- | --- | --- | --- | --- | --- |
-| C1 | None | `--strict` | 0 | `a, b, c` | Three artifacts admitted |
+| C1 | None | Completeness check enabled | 0 | `a, b, c` | Three artifacts admitted |
 | C2 | Remove `b` | Defaults | 0 | `a, c` | Discovery covered the remaining outputs |
-| C3 | Remove `b` | `--strict` | 1 | None | Missing output diagnostic identifies `b` |
-| C4 | Remove `b` | `--strict --exclude b.test` | 0 | `a, c` | Excluded output is outside the check |
+| C3 | Remove `b` | Completeness check enabled | 1 | None | Missing output diagnostic identifies `b` |
+| C4 | Remove `b` | Completeness check enabled, paths containing `b.test` excluded | 0 | `a, c` | Excluded output is outside the check |
 | C5 | Add `old` | Defaults | 1 | None | `old` retained |
-| C6 | Add `old` | `--strict --prune` | 0 | `a, b, c` | `old` removed |
-| C7 | Add `old` and remove `b` | `--strict --prune` | 1 | None | `old` retained |
-| C8 | Add `old` and set the source time of `b` to 1700000020 | `--strict --prune` | 1 | None | Outdated pair reported and `old` retained |
-| C9 | Same as C7 | `--strict --prune --dry-run --reporter json` | 1 | None | One missing output, one orphan and an empty `filesToPrune` |
-| C10 | None | `--filter absent` | 1 | None | Empty selection reported |
+| C6 | Add `old` | Completeness check enabled, removal authorized | 0 | `a, b, c` | `old` removed |
+| C7 | Add `old` and remove `b` | Completeness check enabled, removal authorized | 1 | None | `old` retained |
+| C8 | Add `old` and set the source time of `b` to 1700000020 | Completeness check enabled, removal authorized | 1 | None | Outdated pair reported and `old` retained |
+| C9 | Same as C7 | Preview of C7 in JSON | 1 | None | One missing output, one orphan and no proposed removals |
+| C10 | None | Only paths containing `absent` selected | 1 | None | Empty selection reported |
 
 C2 and C3 exercise [A.4](#a4-distinguish-freshness-from-completeness).
 C5–C9 support the authorization and blocking decisions in
 [A.5](#a5-exercise-removal-authority-and-failure). In C7 and C8 the final
 file inventory alone cannot establish the order of internal checks.
 
-As a control, the same runtime received the original compiler inventory
-directly, without a preparation step.
-
-```sh
-node --test dist/a.test.js dist/b.test.js dist/c.test.js
-```
-
-With the complete build it ran three cases. With `b` removed it ran two
-cases and still returned zero. These observations concern this invocation
-on Node.js 24.22.3. The control made no independent completeness claim.
+In both control trials, the evaluator supplied the same three paths from
+the compiler inventory directly to the Node.js 24.22.3 test runner. The
+runner executed three cases with the complete build and two with artifact
+`b` missing. Both runs returned zero. The control included no separate
+completeness check.
 
 ### C.3 Limits of the evidence
 
 #### C.3.1 Modification times
 
-In a separate trial, the body of source test `b` was
-changed to throw and its modification time was set equal to the retained
-output's time. Under `--strict` both revisions loaded all three artifacts
-and returned zero. This agrees with the
+In a separate trial, the evaluator changed source test `b` to fail and
+set its modification time equal to that of the retained output. With
+completeness verification enabled, both revisions loaded all three
+artifacts and returned zero. This agrees with the
 [documented freshness check](https://github.com/Woodger-Inc/fwa/blob/2.2.0/docs/stale-compiled-tests.md#freshness-check-scope).
 The observation cannot support a claim under [7.1.2](#clause-7-1-2).
 
@@ -898,15 +902,15 @@ does not select `.tsx` as a required input.
 
 #### C.3.3 Interruption during removal
 
-Two additional trials instrumented `fs.unlinkSync` in a disposable project
-with orphans `x` and `y`. Both revisions used `strict: true` and
-`prune: true`. With `b` missing, `prepareSuite` refused preparation
-before any removal call. With all required outputs present, the first
-removal succeeded and a test double raised `EIO` on the second call.
-`runSuite` propagated the error identifying `y`. The file `x` was gone,
-`y` remained and no test loaded. This illustrates the distinction between
-validation before removal under [8.1.1](#clause-8-1-1) and a storage failure
-during removal under [8.2.2](#clause-8-2-2).
+Two additional trials recorded removal attempts in a disposable project
+with orphans `x` and `y`. Both revisions ran with completeness verification
+enabled and removal authorized. With `b` missing, preparation stopped before
+any removal attempt. With all required outputs present, the first removal
+succeeded and the evaluator simulated an input/output error (`EIO`) on
+the second attempt. The runner reported the error for `y`. The file `x`
+was gone, `y` remained and no test loaded. These trials illustrate
+validation before removal under [8.1.1](#clause-8-1-1) and a storage
+failure during removal under [8.2.2](#clause-8-2-2).
 
 #### C.3.4 Plan validity
 
@@ -916,10 +920,11 @@ changes. The pilot used a new invocation for every trial.
 
 ### C.4 Additional capabilities
 
-[Revision D](https://github.com/Woodger-Inc/fwa/blob/6dac7287fa1b3b256a91032617c72c5aec9d3149/docs/usage.md)
-was exercised on separate copies with `--strict --shard 1/2` and
-`--strict --shard 2/2`. [Table C.2](#table-c-2) pairs the worker results
-for each input state.
+For [revision D](https://github.com/Woodger-Inc/fwa/blob/6dac7287fa1b3b256a91032617c72c5aec9d3149/docs/usage.md),
+the evaluator divided each selection into two shards and enabled
+completeness verification. Each worker received a separate copy of the
+same build. [Table C.2](#table-c-2) pairs the worker results for each
+input state.
 
 <a name="table-c-2"></a>
 
@@ -929,17 +934,18 @@ for each input state.
 | --- | --- | --- | --- |
 | D1 | Complete | Loads `a, c` and exits 0 | Loads `b` and exits 0 |
 | D2 | Remove `b` | Loads `a, c` and exits 0 | Reports `b`, loads nothing and exits 1 |
-| D3 | Add `old` and enable `--prune` | Retains `old`, loads `a, c` and exits 0 | Removes `old`, loads `b` and exits 0 |
+| D3 | Add `old` and authorize removal | Retains `old`, loads `a, c` and exits 0 | Removes `old`, loads `b` and exits 0 |
 
 D1 and D2 show the effect of reserving a position for an expected output.
 D3 exercises the limits of worker authority in [10.1.2](#clause-10-1-2).
 No coordinating service was assessed.
 
-Five documents from `--strict --reporter ctrf` passed validation against
-the schema in [Clause 2](#2-normative-references). Counts were also
-recomputed from the case arrays. For the last two trials in
-[Table C.3](#table-c-3), the compiled body of `b` was replaced after
-compilation and selected with `--filter b.test` to isolate reporting.
+The five trials in [Table C.3](#table-c-3) used completeness verification
+and CTRF reporting. For D7 and D8 the evaluator replaced the contents of
+artifact `b` after compilation and selected only paths containing `b.test`
+to isolate reporting. All five reports passed validation against the
+schema in [Clause 2](#2-normative-references). The evaluator also
+recomputed the counts from the individual case records.
 
 <a name="table-c-3"></a>
 
@@ -949,7 +955,7 @@ compilation and selected with `--filter b.test` to isolate reporting.
 | --- | --- | --- | --- |
 | D4 | D1, worker 1 | Two passed | 0 |
 | D5 | D1, worker 2 | One passed | 0 |
-| D6 | `--filter absent` | Empty array | 1 |
+| D6 | Only paths containing `absent` selected | Empty array | 1 |
 | D7 | One group with a pass, a failure, a skipped case and a TODO | One each of `passed`, `failed`, `skipped` and `pending` | 1 |
 | D8 | One passing case followed by a throwing group teardown | One passed, with the teardown failure in `results.errors` | 1 |
 
