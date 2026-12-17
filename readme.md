@@ -1,9 +1,9 @@
 # fwa
 
-[![npm version](https://img.shields.io/npm/v/fwa.svg)](https://www.npmjs.com/package/fwa)
-[![node](https://img.shields.io/node/v/fwa.svg)](https://www.npmjs.com/package/fwa)
-[![types](https://img.shields.io/npm/types/fwa.svg)](https://www.npmjs.com/package/fwa)
-[![license](https://img.shields.io/npm/l/fwa.svg)](LICENSE)
+[![npm version](https://img.shields.io/npm/v/fwa.svg?logo=npm&logoColor=white&color=CB3837)](https://www.npmjs.com/package/fwa)
+[![Node.js version](https://img.shields.io/node/v/fwa.svg?logo=nodedotjs&logoColor=white&color=339933)](https://www.npmjs.com/package/fwa)
+[![TypeScript types](https://img.shields.io/npm/types/fwa.svg?logo=typescript&logoColor=white&color=3178C6)](https://www.npmjs.com/package/fwa)
+[![License](https://img.shields.io/npm/l/fwa.svg?color=007EC6)](LICENSE)
 
 Compiled TypeScript test runner for [Node.js®](https://nodejs.org).
 
