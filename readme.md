@@ -62,7 +62,7 @@ Use `fwa` when a project needs a runner that:
 - [TypeScript config](https://github.com/Woodger-Inc/fwa/blob/main/docs/typescript-config.md)
 - [Stale compiled tests](https://github.com/Woodger-Inc/fwa/blob/main/docs/stale-compiled-tests.md)
 - [Public API](https://github.com/Woodger-Inc/fwa/blob/main/docs/api.md)
-- [FWA 1 — Compiled test suites (draft)](https://github.com/Woodger-Inc/fwa/blob/main/docs/fwa-1.md)
+- [FWA 1 — Compiled test suites (draft)](https://github.com/Woodger-Inc/fwa/blob/develop/docs/fwa-1.md)
 
 See the [development policies](https://woodger.org/development) for contributor guidelines.
 
