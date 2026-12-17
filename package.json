@@ -1,6 +1,6 @@
 {
   "name": "fwa",
-  "version": "2.3.0",
+  "version": "2.2.1",
   "description": "Compiled TypeScript test runner for Node.js",
   "keywords": [
     "test",

@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.3.0
+## 2.2.1
 
 - Added `--shard index/total` and the `shard` API option with the exported
   `SuiteShard` type to split selected test files across CI workers. Previews,
