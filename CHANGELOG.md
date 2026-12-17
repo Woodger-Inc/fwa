@@ -10,6 +10,7 @@
 - Added FWA 1 Working Draft 0.1 on discovery, validation, and execution of
   compiled test suites.
 - Updated the README badges for npm, Node.js, TypeScript, and the license.
+- Updated `@types/node` to 26.6.12 and its dependency `undici-types` to 8.9.0.
 
 ### Upgrade notes
 
